@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -45,22 +46,21 @@ func GroupEndpointDispatcher(router *gin.Engine) gin.HandlerFunc {
 		}
 		c.Request.URL.Path = path
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), groupEndpointRequestContextKey{}, endpoint))
+		// Gin enters NoRoute with a 404 status. Streaming handlers may not set an
+		// explicit status before writing their first chunk.
+		c.Status(http.StatusOK)
 		c.Abort()
 		router.HandleContext(c)
 	}
 }
 
 func keylessEndpointConfigured(endpoint string) bool {
-	policies := ratio_setting.GroupPoliciesForEndpoint(endpoint)
-	if len(policies) == 0 {
-		return false
-	}
-	for _, policy := range policies {
-		if policy.RequireKey == nil || *policy.RequireKey {
-			return false
+	for _, policy := range ratio_setting.GroupPoliciesForEndpoint(endpoint) {
+		if policy.RequireKey != nil && !*policy.RequireKey {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func uniqueEnabledRootOwner() (*model.UserBase, bool, error) {
@@ -75,6 +75,13 @@ func uniqueEnabledRootOwner() (*model.UserBase, bool, error) {
 }
 
 func trySetKeylessOwnerContext(c *gin.Context, endpoint string) (bool, error) {
+	if c.Request.Header.Get("Authorization") != "" {
+		for _, policy := range ratio_setting.GroupPoliciesForEndpoint(endpoint) {
+			if policy.RequireKey == nil || *policy.RequireKey {
+				return false, nil
+			}
+		}
+	}
 	owner, ownerExists, err := uniqueEnabledRootOwner()
 	if err != nil {
 		if keylessEndpointConfigured(endpoint) {

@@ -323,7 +323,7 @@ func TestGetChannelStatusMetricsSkipsUnattributableAttempts(t *testing.T) {
 
 func TestGetHistoricalChannelModelsHonorsWindow(t *testing.T) {
 	const day = int64(86400)
-	now := int64(30000 * day)
+	now := common.GetTimestamp()
 
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -336,6 +336,7 @@ func TestGetHistoricalChannelModelsHonorsWindow(t *testing.T) {
 				{ChannelId: 3, ModelName: "recent", Type: LogTypeConsume, CreatedAt: now - day},
 				{ChannelId: 3, ModelName: "ancient", Type: LogTypeConsume, CreatedAt: now - 90*day},
 				{ChannelId: 4, ModelName: "other", Type: LogTypeConsume, CreatedAt: now - day},
+				{ChannelId: 3, ModelName: "unrelated-log-model", Type: LogTypeSystem, CreatedAt: now - day},
 			}
 			for i := range logs {
 				require.NoError(t, db.Create(&logs[i]).Error)

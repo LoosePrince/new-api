@@ -368,23 +368,22 @@ func GetHistoricalChannelModels(channelIDs []int, startTimestamp int64) (map[int
 		return modelsByChannel, nil
 	}
 
-	var rows []struct {
-		ChannelID int    `gorm:"column:channel_id"`
-		ModelName string `gorm:"column:model_name"`
-	}
-	err := LOG_DB.Model(&Log{}).
-		Select("channel_id, model_name").
-		Where("channel_id IN ? AND model_name <> '' AND created_at >= ?", channelIDs, startTimestamp).
-		Distinct().
-		Find(&rows).Error
+	metrics, err := GetChannelStatusMetrics(startTimestamp, common.GetTimestamp())
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		if modelsByChannel[row.ChannelID] == nil {
-			modelsByChannel[row.ChannelID] = make(map[string]struct{})
+	channelSet := make(map[int]struct{}, len(channelIDs))
+	for _, channelID := range channelIDs {
+		channelSet[channelID] = struct{}{}
+	}
+	for _, metric := range metrics {
+		if _, ok := channelSet[metric.ChannelID]; !ok || metric.ModelName == "" {
+			continue
 		}
-		modelsByChannel[row.ChannelID][row.ModelName] = struct{}{}
+		if modelsByChannel[metric.ChannelID] == nil {
+			modelsByChannel[metric.ChannelID] = make(map[string]struct{})
+		}
+		modelsByChannel[metric.ChannelID][metric.ModelName] = struct{}{}
 	}
 	return modelsByChannel, nil
 }
@@ -393,11 +392,12 @@ func GetHistoricalChannelModels(channelIDs []int, startTimestamp int64) (map[int
 // the model since startTimestamp, which is the precondition for restoring a
 // removed model from the channel status page.
 func HasHistoricalChannelModel(channelID int, modelName string, startTimestamp int64) (bool, error) {
-	var count int64
-	err := LOG_DB.Model(&Log{}).
-		Where("channel_id = ? AND model_name = ? AND created_at >= ?", channelID, modelName, startTimestamp).
-		Count(&count).Error
-	return count > 0, err
+	modelsByChannel, err := GetHistoricalChannelModels([]int{channelID}, startTimestamp)
+	if err != nil {
+		return false, err
+	}
+	_, exists := modelsByChannel[channelID][modelName]
+	return exists, nil
 }
 
 // don't use iota, avoid change log type value

@@ -174,18 +174,13 @@ func GetChannelStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channelIDs := make([]int, 0, len(channels))
-	for _, channel := range channels {
-		channelIDs = append(channelIDs, channel.Id)
-	}
-	historicalModels, err := model.GetHistoricalChannelModels(channelIDs, startDay)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-
+	historicalModels := make(map[int]map[string]struct{})
 	metricsByChannel := make(map[int]map[string][]model.ChannelStatusMetric)
 	for _, metric := range metrics {
+		if historicalModels[metric.ChannelID] == nil {
+			historicalModels[metric.ChannelID] = make(map[string]struct{})
+		}
+		historicalModels[metric.ChannelID][metric.ModelName] = struct{}{}
 		if metricsByChannel[metric.ChannelID] == nil {
 			metricsByChannel[metric.ChannelID] = make(map[string][]model.ChannelStatusMetric)
 		}

@@ -616,6 +616,26 @@ func TestGroupEndpointDispatcherMapsSharedAliasesToCanonicalRelayRoute(t *testin
 	}
 }
 
+func TestGroupEndpointDispatcherClearsNoRouteStatusForStreamingResponse(t *testing.T) {
+	previousPolicies := ratio_setting.GroupPolicies2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupPoliciesByJSONString(previousPolicies)) })
+	require.NoError(t, ratio_setting.UpdateGroupPoliciesByJSONString(`{"custom":{"endpoint":"/alias"}}`))
+
+	router := gin.New()
+	router.Use(GroupEndpoint())
+	router.POST("/v1/responses", func(c *gin.Context) {
+		_, _ = c.Writer.Write([]byte("event: response.created\n\n"))
+	})
+	router.NoRoute(GroupEndpointDispatcher(router))
+	request := httptest.NewRequest(http.MethodPost, "/alias/v1/responses", nil)
+	response := httptest.NewRecorder()
+
+	router.ServeHTTP(response, request)
+
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), "event: response.created")
+}
+
 func TestGroupEndpointDispatcherStopsOuterGzipFallbackAfterReroute(t *testing.T) {
 	previousPolicies := ratio_setting.GroupPolicies2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupPoliciesByJSONString(previousPolicies)) })
@@ -654,7 +674,7 @@ func TestTokenAuthKeylessEndpointUsesUniqueRootOwner(t *testing.T) {
 	})
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
-	require.NoError(t, ratio_setting.UpdateGroupPoliciesByJSONString(`{"default":{"endpoint":"/123","require_key":false}}`))
+	require.NoError(t, ratio_setting.UpdateGroupPoliciesByJSONString(`{"default":{"endpoint":"/123","require_key":false},"keyed":{"endpoint":"/123","require_key":true}}`))
 	owner := &model.User{Username: "endpoint-owner", Password: "password-placeholder", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "endpoint-owner-aff"}
 	require.NoError(t, model.DB.Create(owner).Error)
 	assert.True(t, keylessEndpointConfigured("/123"))
@@ -678,19 +698,21 @@ func TestTokenAuthKeylessEndpointUsesUniqueRootOwner(t *testing.T) {
 	})
 	router.NoRoute(GroupEndpointDispatcher(router))
 
-	for _, credential := range []string{"", "invalid-key", "endpoint-valid-key"} {
-		request := httptest.NewRequest(http.MethodPost, "/123/v1/chat/completions", nil)
-		if credential != "" {
-			request.Header.Set("Authorization", "Bearer "+credential)
-		}
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		assert.Contains(t, response.Body.String(), fmt.Sprintf(`"id":%d`, owner.Id))
-		assert.Contains(t, response.Body.String(), `"token_id":0`)
-		assert.Contains(t, response.Body.String(), `"group":"default"`)
-		assert.Contains(t, response.Body.String(), `"forced_free":true`)
-	}
+	request := httptest.NewRequest(http.MethodPost, "/123/v1/chat/completions", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), fmt.Sprintf(`"id":%d`, owner.Id))
+	assert.Contains(t, response.Body.String(), `"token_id":0`)
+	assert.Contains(t, response.Body.String(), `"group":"default"`)
+	assert.Contains(t, response.Body.String(), `"forced_free":true`)
+
+	request = httptest.NewRequest(http.MethodPost, "/123/v1/chat/completions", nil)
+	request.Header.Set("Authorization", "Bearer invalid-key")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	assert.NotEqual(t, http.StatusOK, response.Code, "a supplied credential must not be treated as keyless access")
+	assert.NotContains(t, response.Body.String(), `"forced_free":true`)
 }
 
 func TestTokenAuthUsesConfiguredPublicChatGroupAndTokenContext(t *testing.T) {
