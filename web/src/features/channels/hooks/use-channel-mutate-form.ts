@@ -73,7 +73,9 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
   )
 
   return useMutation({
-    mutationFn: async (data: ChannelFormValues): Promise<string> => {
+    mutationFn: async (
+      data: ChannelFormValues
+    ): Promise<{ messageKey: string; channelId?: number }> => {
       if (props.isEditing && props.currentRow) {
         const payload = transformFormDataToUpdatePayload(
           data,
@@ -119,28 +121,33 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
         if (!response.success) {
           throw createServerError(response, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
-        return SUCCESS_MESSAGES.UPDATED
+        return { messageKey: SUCCESS_MESSAGES.UPDATED }
       }
 
       const payload = transformFormDataToCreatePayload(data)
-      const create = props.contributorMode
-        ? createContributorChannel
-        : createChannel
+      let channelId: number | undefined
       if (props.contributorMode) {
         payload.mode = 'single'
         payload.channel.status = 2
         payload.channel.group = 'default'
         delete payload.multi_key_mode
         delete payload.batch_add_set_key_prefix_2_name
+        const response = await createContributorChannel(payload)
+        if (!response.success) {
+          throw createServerError(response, t(ERROR_MESSAGES.CREATE_FAILED))
+        }
+      } else {
+        const response = await createChannel(payload)
+        if (!response.success) {
+          throw createServerError(response, t(ERROR_MESSAGES.CREATE_FAILED))
+        }
+        channelId = response.data?.ids?.[0]
       }
-      const response = await create(payload)
-      if (!response.success) {
-        throw createServerError(response, t(ERROR_MESSAGES.CREATE_FAILED))
-      }
-      return SUCCESS_MESSAGES.CREATED
+      // A login plugin opens its login dialog on the new channel.
+      return { messageKey: SUCCESS_MESSAGES.CREATED, channelId }
     },
-    onSuccess: (messageKey) => {
-      toast.success(t(messageKey))
+    onSuccess: (result) => {
+      toast.success(t(result.messageKey))
       props.onSuccess()
     },
     onError: (error: unknown) => {
