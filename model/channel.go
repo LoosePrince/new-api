@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 
@@ -432,6 +433,46 @@ func (channel *Channel) SetOtherInfo(otherInfo map[string]any) {
 		return
 	}
 	channel.OtherInfo = string(otherInfoBytes)
+}
+
+const channelStatusHiddenModelsKey = "channel_status_hidden_models"
+
+func (channel *Channel) GetChannelStatusHiddenModels() map[string]struct{} {
+	hidden := make(map[string]struct{})
+	values, ok := channel.GetOtherInfo()[channelStatusHiddenModelsKey].([]any)
+	if !ok {
+		return hidden
+	}
+	for _, value := range values {
+		if name, ok := value.(string); ok && name != "" {
+			hidden[name] = struct{}{}
+		}
+	}
+	return hidden
+}
+
+// SetChannelStatusModelHidden suppresses one historical model from status
+// metrics without deleting the underlying usage and billing logs.
+func SetChannelStatusModelHidden(channelID int, modelName string, hidden bool) error {
+	var channel Channel
+	if err := DB.Select("id", "other_info").First(&channel, channelID).Error; err != nil {
+		return err
+	}
+	info := channel.GetOtherInfo()
+	hiddenModels := channel.GetChannelStatusHiddenModels()
+	if hidden {
+		hiddenModels[modelName] = struct{}{}
+	} else {
+		delete(hiddenModels, modelName)
+	}
+	names := make([]string, 0, len(hiddenModels))
+	for name := range hiddenModels {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	info[channelStatusHiddenModelsKey] = names
+	channel.SetOtherInfo(info)
+	return DB.Model(&Channel{}).Where("id = ?", channelID).Update("other_info", channel.OtherInfo).Error
 }
 
 func (channel *Channel) GetTag() string {

@@ -94,11 +94,13 @@ type ChannelStatusMetric struct {
 	LastActivity int64  `json:"last_activity"`
 }
 
-// channelStatusRetryMarker matches the retry decision a request policy record
-// writes when the request moves to another channel or fallback model. Requests
-// that never retried need no per-attempt replay, so this substring keeps the
-// periodic status query from parsing every row of the window.
-const channelStatusRetryMarker = `%"action":"retry"%`
+// channelStatusPolicyMarker matches per-attempt routing metadata. The log's
+// model_name can be a billing identity, so status metrics use attempt_model even
+// when a request never retried.
+const (
+	channelStatusPolicyMarker      = `%"attempt_model"%`
+	channelStatusLegacyRetryMarker = `%"action":"retry"%`
+)
 
 // channelStatusDaySeconds is the width of the daily bucket the status page
 // reports. It matches the aggregation expression used by the grouped query.
@@ -196,6 +198,11 @@ func parseChannelStatusAttempts(log *Log) []channelStatusAttempt {
 	attempts := make([]channelStatusAttempt, 0, len(order))
 	for _, index := range order {
 		state := states[index]
+		if state.modelName == "" && state.channelID == log.ChannelId {
+			// Older policy records did not persist attempt_model. Their final
+			// row still identifies the final attempt, so retain that history.
+			state.modelName = log.ModelName
+		}
 		attempts = append(attempts, channelStatusAttempt{
 			ChannelID: state.channelID,
 			ModelName: state.modelName,
@@ -224,21 +231,21 @@ func GetChannelStatusHourlyMetrics(startTimestamp int64, endTimestamp int64) ([]
 }
 
 // getChannelStatusBucketedMetrics aggregates the attempts of the window into
-// buckets of bucketSeconds, replaying every request that retried.
+// buckets of bucketSeconds, replaying per-attempt routing metadata when present.
 func getChannelStatusBucketedMetrics(startTimestamp int64, endTimestamp int64, bucketSeconds int64) ([]ChannelStatusMetric, error) {
 	metrics, err := getChannelStatusGroupedMetrics(startTimestamp, endTimestamp, bucketSeconds)
 	if err != nil {
 		return nil, err
 	}
-	retryLogs, err := getChannelStatusRetryLogs(startTimestamp, endTimestamp)
+	policyLogs, err := getChannelStatusPolicyLogs(startTimestamp, endTimestamp)
 	if err != nil {
 		return nil, err
 	}
-	if len(retryLogs) == 0 {
+	if len(policyLogs) == 0 {
 		return metrics, nil
 	}
 
-	merged := make(map[ChannelStatusMetric]ChannelStatusMetric, len(metrics)+len(retryLogs))
+	merged := make(map[ChannelStatusMetric]ChannelStatusMetric, len(metrics)+len(policyLogs))
 	add := func(metric ChannelStatusMetric) {
 		current, exists := merged[metric]
 		if !exists {
@@ -254,12 +261,12 @@ func getChannelStatusBucketedMetrics(startTimestamp int64, endTimestamp int64, b
 		add(metric)
 	}
 
-	// A request writes one log row per attempt, and every row carries the whole
-	// attempt chain accumulated so far. Later rows are therefore the more
-	// complete view of the same attempts, so they replace earlier ones.
+	// Logs with per-attempt routing metadata are replayed, including requests that
+	// never retried. A request that did retry writes one row per attempt, and each
+	// later row has a more complete chain, so its view replaces earlier attempts.
 	attemptsByRequest := make(map[string]map[int]channelStatusAttempt, 16)
 	requestOrder := make([]string, 0, 16)
-	for _, log := range retryLogs {
+	for _, log := range policyLogs {
 		requestKey := log.RequestId
 		if requestKey == "" {
 			requestKey = fmt.Sprintf("log:%d", log.Id)
@@ -332,28 +339,30 @@ func getChannelStatusBucketedMetrics(startTimestamp int64, endTimestamp int64, b
 	return result, nil
 }
 
-// getChannelStatusGroupedMetrics aggregates the rows of requests that never
-// retried, which one row per request already describes exactly.
+// getChannelStatusGroupedMetrics aggregates rows without routing metadata. New
+// relay logs use per-attempt metadata so billing aliases are not mistaken for
+// the model routed through the channel.
 func getChannelStatusGroupedMetrics(startTimestamp int64, endTimestamp int64, bucketSeconds int64) ([]ChannelStatusMetric, error) {
 	var metrics []ChannelStatusMetric
 	bucketExpression := "created_at - (created_at % " + strconv.FormatInt(bucketSeconds, 10) + ")"
 	err := LOG_DB.Model(&Log{}).
 		Select("channel_id, model_name, "+bucketExpression+" as day, type, count(*) as count, COALESCE(sum(use_time), 0) as use_time, max(created_at) as last_activity").
-		Where("created_at >= ? AND created_at <= ? AND type IN ? AND channel_id > 0 AND (other IS NULL OR other NOT LIKE ?)",
-			startTimestamp, endTimestamp, []int{LogTypeConsume, LogTypeError}, channelStatusRetryMarker).
+		Where("created_at >= ? AND created_at <= ? AND type IN ? AND channel_id > 0 AND (other IS NULL OR (other NOT LIKE ? AND other NOT LIKE ?))",
+			startTimestamp, endTimestamp, []int{LogTypeConsume, LogTypeError}, channelStatusPolicyMarker, channelStatusLegacyRetryMarker).
 		Group("channel_id, model_name, " + bucketExpression + ", type").
 		Find(&metrics).Error
 	return metrics, err
 }
 
-// getChannelStatusRetryLogs loads the rows of requests that retried, oldest
-// first so their attempt chains can be merged in order.
-func getChannelStatusRetryLogs(startTimestamp int64, endTimestamp int64) ([]*Log, error) {
+// getChannelStatusPolicyLogs loads rows with per-attempt routing metadata, oldest
+// first so retry chains can be merged in order and single attempts use their
+// routed model instead of the log's billing model.
+func getChannelStatusPolicyLogs(startTimestamp int64, endTimestamp int64) ([]*Log, error) {
 	var logs []*Log
 	err := LOG_DB.Model(&Log{}).
 		Select("id, request_id, type, channel_id, model_name, use_time, created_at, other").
-		Where("created_at >= ? AND created_at <= ? AND type IN ? AND channel_id > 0 AND other LIKE ?",
-			startTimestamp, endTimestamp, []int{LogTypeConsume, LogTypeError}, channelStatusRetryMarker).
+		Where("created_at >= ? AND created_at <= ? AND type IN ? AND channel_id > 0 AND (other LIKE ? OR other LIKE ?)",
+			startTimestamp, endTimestamp, []int{LogTypeConsume, LogTypeError}, channelStatusPolicyMarker, channelStatusLegacyRetryMarker).
 		Order("created_at asc, id asc").
 		Find(&logs).Error
 	return logs, err

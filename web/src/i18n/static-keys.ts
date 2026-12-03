@@ -913,6 +913,15 @@ export const STATIC_I18N_KEYS = [
   'Abnormal',
   'Unavailable',
   'No traffic',
+  'Clear historical status',
+  'Clear historical status for {{model}}',
+  'Clear historical status for {{model}}?',
+  'This hides the historical model from this channel status page. Request, usage, and billing logs are preserved.',
+  'Clear history',
+  '{{model}} historical status cleared',
+  'Only removed historical models can be cleared',
+  'Model has no request history to clear',
+  'Removing a model stops routing to it immediately. Only models with request history can be restored. Clearing history only hides the status record and does not delete usage logs.',
   // Public service status layout options rendered from HOME_MODE_OPTIONS and
   // CHANNEL_MODE_OPTIONS.
   'Compact site bar with the status page',

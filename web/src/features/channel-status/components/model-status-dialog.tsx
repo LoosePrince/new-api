@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,6 +25,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatTimestampRelative } from '@/lib/format'
@@ -43,6 +45,7 @@ type ModelRowProps = {
   locale?: Intl.LocalesArgument
   busy: boolean
   onToggle: (model: ChannelStatusModel) => void
+  onClear: (model: ChannelStatusModel) => void
 }
 
 function ModelRow(props: ModelRowProps) {
@@ -117,6 +120,21 @@ function ModelRow(props: ModelRowProps) {
               {t('No request history, cannot restore')}
             </span>
           )}
+          {!props.model.enabled && restorable && (
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              type='button'
+              title={t('Clear historical status')}
+              aria-label={t('Clear historical status for {{model}}', {
+                model: props.model.name,
+              })}
+              onClick={() => props.onClear(props.model)}
+              disabled={props.busy}
+            >
+              <Trash2 aria-hidden='true' />
+            </Button>
+          )}
           <Switch
             size='sm'
             checked={props.model.enabled}
@@ -148,10 +166,25 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
   const [removeTarget, setRemoveTarget] = useState<ChannelStatusModel | null>(
     null
   )
+  const [clearTarget, setClearTarget] = useState<ChannelStatusModel | null>(
+    null
+  )
 
   const mutation = useMutation({
-    mutationFn: (input: { model: string; enable: boolean }) => {
+    mutationFn: (input: {
+      model: string
+      enable: boolean
+      clearHistory?: boolean
+    }) => {
       if (!props.channel) throw new Error('Channel is not selected')
+      if (input.clearHistory) {
+        return updateChannelModelStatus(
+          props.channel.id,
+          input.model,
+          false,
+          true
+        )
+      }
       return updateChannelModelStatus(
         props.channel.id,
         input.model,
@@ -160,11 +193,18 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
     },
     onSuccess: async (_data, input) => {
       setRemoveTarget(null)
-      toast.success(
-        input.enable
-          ? t('{{model}} restored', { model: input.model })
-          : t('{{model}} removed', { model: input.model })
-      )
+      setClearTarget(null)
+      let message: string
+      if (input.clearHistory) {
+        message = t('{{model}} historical status cleared', {
+          model: input.model,
+        })
+      } else if (input.enable) {
+        message = t('{{model}} restored', { model: input.model })
+      } else {
+        message = t('{{model}} removed', { model: input.model })
+      }
+      toast.success(message)
       await client.invalidateQueries({ queryKey: CHANNEL_STATUS_QUERY_KEY })
     },
     onError: (error) => {
@@ -190,6 +230,10 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
     mutation.mutate({ model: model.name, enable: true })
   }
 
+  const handleClear = (model: ChannelStatusModel) => {
+    setClearTarget(model)
+  }
+
   return (
     <>
       <Dialog
@@ -206,7 +250,7 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
         footer={
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Removing a model stops routing to it immediately. Only models with request history can be restored.'
+              'Removing a model stops routing to it immediately. Only models with request history can be restored. Clearing history only hides the status record and does not delete usage logs.'
             )}
           </p>
         }
@@ -222,6 +266,7 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
                   mutation.isPending && mutation.variables?.model === model.name
                 }
                 onToggle={handleToggle}
+                onClear={handleClear}
               />
             ))}
           </div>
@@ -246,6 +291,30 @@ export function ModelStatusDialog(props: ModelStatusDialogProps) {
         handleConfirm={() => {
           if (removeTarget) {
             mutation.mutate({ model: removeTarget.name, enable: false })
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={clearTarget != null}
+        onOpenChange={(open) => {
+          if (!open) setClearTarget(null)
+        }}
+        title={t('Clear historical status for {{model}}?', {
+          model: clearTarget?.name ?? '',
+        })}
+        desc={t(
+          'This hides the historical model from this channel status page. Request, usage, and billing logs are preserved.'
+        )}
+        confirmText={t('Clear history')}
+        destructive
+        isLoading={mutation.isPending}
+        handleConfirm={() => {
+          if (clearTarget) {
+            mutation.mutate({
+              model: clearTarget.name,
+              enable: false,
+              clearHistory: true,
+            })
           }
         }}
       />

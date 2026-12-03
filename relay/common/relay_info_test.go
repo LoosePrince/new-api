@@ -206,8 +206,22 @@ func TestGenRelayInfoKeepsOriginAndLeavesBillingUnset(t *testing.T) {
 	info, err := GenRelayInfo(ctx, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: model}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, model, info.OriginModelName)
+	assert.Empty(t, info.AttemptModelName)
 	assert.Empty(t, info.BillingModelName)
 	assert.Equal(t, model, info.GetBillingModelName())
+}
+
+func TestGenRelayInfoCapturesInitialRoutedModelSeparately(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	ctx.Set("original_model", "client-alias")
+	common.SetContextKey(ctx, constant.ContextKeyRoutedModel, "channel-model")
+
+	info, err := GenRelayInfo(ctx, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "channel-model"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "client-alias", info.OriginModelName)
+	assert.Equal(t, "channel-model", info.GetAttemptModelName())
 }
 
 func TestInitChannelMetaRestoresRequestReasoningEffortForRetry(t *testing.T) {

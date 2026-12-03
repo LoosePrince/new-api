@@ -85,5 +85,6 @@ export interface UpdateChannelModelStatusResponse {
     channel_id: number
     model: string
     enabled: boolean
+    history_cleared?: boolean
   }
 }

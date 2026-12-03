@@ -613,7 +613,7 @@ func executeTaskSubmissionWith(
 			channel = lockedCh
 			policy.BeginAttempt(channel, relayInfo.UsingGroup, relayInfo.GetAttemptModelName())
 			if retryParam.GetRetry() > 0 {
-				if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
+				if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.GetAttemptModelName()); setupErr != nil {
 					taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
 					break
 				}

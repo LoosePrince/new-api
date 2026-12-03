@@ -486,3 +486,41 @@ func TestPublicChannelStatusChannelsWithoutIDsNeverLeakNames(t *testing.T) {
 	require.True(t, ok)
 	assert.Empty(t, models, "a stale channel selection publishes nothing rather than guessing")
 }
+
+func TestChannelStatusClearsHiddenHistoricalModelsWithoutDeletingLogs(t *testing.T) {
+	db := setupPublicChannelStatusTest(t)
+	channel := model.Channel{Id: 1, Name: "primary", Models: "configured", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, db.Create(&model.Log{
+		ChannelId: 1, ModelName: "wrong-history", Type: model.LogTypeConsume,
+		CreatedAt: common.GetTimestamp() - 10, UseTime: 1, RequestId: "history-to-hide",
+	}).Error)
+	require.NoError(t, model.SetChannelStatusModelHidden(channel.Id, "wrong-history", true))
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/channel/status", nil)
+	GetChannelStatus(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Channels []struct {
+				Models []struct {
+					Name string `json:"name"`
+				} `json:"models"`
+			} `json:"channels"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	require.Len(t, response.Data.Channels, 1)
+	assert.Equal(t, []struct {
+		Name string `json:"name"`
+	}{{Name: "configured"}}, response.Data.Channels[0].Models)
+
+	var stored model.Log
+	require.NoError(t, db.Where("request_id = ?", "history-to-hide").First(&stored).Error)
+	assert.Equal(t, "wrong-history", stored.ModelName)
+}

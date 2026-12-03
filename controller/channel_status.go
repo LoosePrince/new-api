@@ -174,9 +174,20 @@ func GetChannelStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	hiddenModels := make(map[int]map[string]struct{}, len(channels))
+	configuredModels := make(map[int]map[string]struct{}, len(channels))
+	for _, channel := range channels {
+		hiddenModels[channel.Id] = channel.GetChannelStatusHiddenModels()
+		_, configuredModels[channel.Id] = configuredChannelModels(channel)
+	}
 	historicalModels := make(map[int]map[string]struct{})
 	metricsByChannel := make(map[int]map[string][]model.ChannelStatusMetric)
 	for _, metric := range metrics {
+		if _, hidden := hiddenModels[metric.ChannelID][metric.ModelName]; hidden {
+			if _, configured := configuredModels[metric.ChannelID][metric.ModelName]; !configured {
+				continue
+			}
+		}
 		if historicalModels[metric.ChannelID] == nil {
 			historicalModels[metric.ChannelID] = make(map[string]struct{})
 		}
@@ -316,8 +327,9 @@ func removedHistoricalModels(historical map[string]struct{}, configured map[stri
 }
 
 type updateChannelModelStatusRequest struct {
-	Model  string `json:"model"`
-	Enable bool   `json:"enable"`
+	Model        string `json:"model"`
+	Enable       bool   `json:"enable"`
+	ClearHistory bool   `json:"clear_history"`
 }
 
 // UpdateChannelModelStatus removes a model from a channel's model list, or
@@ -355,6 +367,38 @@ func UpdateChannelModelStatus(c *gin.Context) {
 			break
 		}
 	}
+	if request.ClearHistory {
+		if request.Enable || index >= 0 {
+			common.ApiErrorT(c, "Only removed historical models can be cleared")
+			return
+		}
+		now := common.GetTimestamp()
+		windowStart := now/channelStatusDaySeconds*channelStatusDaySeconds - (channelStatusHistoryDays-1)*channelStatusDaySeconds
+		historical, err := model.HasHistoricalChannelModel(channelID, request.Model, windowStart)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if !historical {
+			common.ApiErrorT(c, "Model has no request history to clear")
+			return
+		}
+		if err := model.SetChannelStatusModelHidden(channelID, request.Model, true); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "",
+			"data": gin.H{
+				"channel_id":      channelID,
+				"model":           request.Model,
+				"enabled":         false,
+				"history_cleared": true,
+			},
+		})
+		return
+	}
 	if request.Enable {
 		if index < 0 {
 			now := common.GetTimestamp()
@@ -369,6 +413,10 @@ func UpdateChannelModelStatus(c *gin.Context) {
 				return
 			}
 			models = append(models, request.Model)
+			if err := model.SetChannelStatusModelHidden(channelID, request.Model, false); err != nil {
+				common.ApiError(c, err)
+				return
+			}
 		}
 	} else if index >= 0 {
 		models = append(models[:index], models[index+1:]...)

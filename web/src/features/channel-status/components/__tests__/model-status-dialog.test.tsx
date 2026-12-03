@@ -187,3 +187,25 @@ test('a model without request history cannot be restored', () => {
   expect(toggle).toHaveAttribute('aria-disabled', 'true')
   expect(screen.getByText('No request history, cannot restore')).toBeVisible()
 })
+
+test('clearing a removed model hides status history without changing routing', async () => {
+  const user = userEvent.setup()
+  renderDialog()
+
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Clear historical status for gpt-removed',
+    })
+  )
+  expect(api.updateChannelModelStatus).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: 'Clear history' }))
+
+  await waitFor(() =>
+    expect(api.updateChannelModelStatus).toHaveBeenCalledWith(
+      5,
+      'gpt-removed',
+      false,
+      true
+    )
+  )
+})

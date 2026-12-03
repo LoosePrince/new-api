@@ -42,11 +42,12 @@ export async function getChannelStatus(): Promise<ChannelStatusResponse> {
 export async function updateChannelModelStatus(
   channelId: number,
   model: string,
-  enable: boolean
+  enable: boolean,
+  clearHistory = false
 ): Promise<UpdateChannelModelStatusResponse> {
   const response = await api.patch<UpdateChannelModelStatusResponse>(
     `/api/channel/${channelId}/models/status`,
-    { model, enable }
+    { model, enable, clear_history: clearHistory }
   )
   return requireServerSuccess(response.data)
 }

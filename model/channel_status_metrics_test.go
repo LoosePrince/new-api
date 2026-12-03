@@ -191,10 +191,53 @@ func fallbackRetryEvent(attempt int, channelID int, elapsedMS int64) map[string]
 	}
 }
 
-// TestGetChannelStatusMetricsCountsEveryFallbackAttempt covers the fallback
-// chain of a single request: three models failed before the fourth answered. Each
-// failed model must count as failed on its own channel, and the winner must count
-// as a success with its own latency instead of the latency of the whole request.
+// TestGetChannelStatusMetricsUsesRoutedModelForSingleAttempts makes sure a
+// billing model alias never gets assigned to the wrong channel's status metrics.
+func TestGetChannelStatusMetricsUsesRoutedModelForSingleAttempts(t *testing.T) {
+	const day = int64(86400)
+	dayStart := int64(20500 * day)
+	db := openChannelStatusLogDB(t, "sqlite")
+	previousLogDB := LOG_DB
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = previousLogDB })
+
+	logs := []Log{
+		{
+			ChannelId: 31, ModelName: "billing-alias", Type: LogTypeConsume,
+			CreatedAt: dayStart + 10, UseTime: 4, RequestId: "single-a",
+			Other: fallbackLogOther(t,
+				fallbackAttemptEvent(1, 31, "channel-a-model", 0),
+				fallbackOutcomeEvent(1, 31, "channel-a-model", "success", 4_000),
+			),
+		},
+		{
+			ChannelId: 32, ModelName: "billing-alias", Type: LogTypeError,
+			CreatedAt: dayStart + 20, UseTime: 3, RequestId: "single-b",
+			Other: fallbackLogOther(t,
+				fallbackAttemptEvent(1, 32, "channel-b-model", 0),
+				fallbackOutcomeEvent(1, 32, "channel-b-model", "failure", 3_000),
+			),
+		},
+	}
+	for i := range logs {
+		require.NoError(t, db.Create(&logs[i]).Error)
+	}
+
+	metrics, err := GetChannelStatusMetrics(dayStart, dayStart+day-1)
+	require.NoError(t, err)
+	require.Len(t, metrics, 2)
+	got := make(map[string]ChannelStatusMetric, len(metrics))
+	for _, metric := range metrics {
+		got[metric.ModelName] = metric
+	}
+	assert.Equal(t, 31, got["channel-a-model"].ChannelID)
+	assert.Equal(t, LogTypeConsume, got["channel-a-model"].Type)
+	assert.EqualValues(t, 1, got["channel-a-model"].Count)
+	assert.Equal(t, 32, got["channel-b-model"].ChannelID)
+	assert.Equal(t, LogTypeError, got["channel-b-model"].Type)
+	assert.EqualValues(t, 1, got["channel-b-model"].Count)
+}
+
 func TestGetChannelStatusMetricsCountsEveryFallbackAttempt(t *testing.T) {
 	const day = int64(86400)
 	dayStart := int64(21000 * day)

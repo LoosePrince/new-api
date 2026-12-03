@@ -97,6 +97,9 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		userId := c.GetInt("id")
 		tokenName := c.GetString("token_name")
 		modelName := c.GetString("original_model")
+		if relayInfo != nil && relayInfo.GetAttemptModelName() != "" {
+			modelName = relayInfo.GetAttemptModelName()
+		}
 		tokenId := c.GetInt("token_id")
 		userGroup := c.GetString("group")
 		other := model.NewLogOther()
