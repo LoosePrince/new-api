@@ -52,6 +52,7 @@ function Fixture() {
             'log_setting.request_cache_enabled': false,
             'log_setting.request_capture_max_body_kb': 256,
             'log_setting.request_capture_retention_days': 30,
+            'log_setting.request_capture_auto_cleanup_enabled': false,
             'system_task_setting.retention_days': 30,
           }}
         />
