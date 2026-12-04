@@ -25,6 +25,7 @@ func GetRequestCaptures(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.CollapseRequestCaptureBodies(items)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)

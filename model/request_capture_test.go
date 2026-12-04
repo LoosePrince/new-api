@@ -9,6 +9,22 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestCollapseRequestCaptureBodiesKeepsDistinctBodiesAndAttemptMetadata(t *testing.T) {
+	attempts := []*RequestCapture{
+		{Attempt: 1, ChannelId: 7, ResponseStatus: 503, RequestBody: "input", UpstreamRequestBody: "input", ResponseBody: "busy"},
+		{Attempt: 2, ChannelId: 8, ResponseStatus: 429, RequestBody: "input", UpstreamRequestBody: "input", ResponseBody: "busy"},
+		{Attempt: 3, ChannelId: 9, ResponseStatus: 200, RequestBody: "input", RequestTruncated: true, UpstreamRequestBody: "converted", ResponseBody: "answer"},
+	}
+
+	CollapseRequestCaptureBodies(attempts)
+
+	assert.Equal(t, []*RequestCapture{
+		{Attempt: 1, ChannelId: 7, ResponseStatus: 503, RequestBody: "input", UpstreamRequestBody: "input", ResponseBody: "busy"},
+		{Attempt: 2, ChannelId: 8, ResponseStatus: 429},
+		{Attempt: 3, ChannelId: 9, ResponseStatus: 200, RequestBody: "input", RequestTruncated: true, UpstreamRequestBody: "converted", ResponseBody: "answer"},
+	}, attempts)
+}
+
 func TestRequestCaptureReuseKeyIgnoresModel(t *testing.T) {
 	first, valid := requestCaptureReuseKey([]byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`))
 	require.True(t, valid)

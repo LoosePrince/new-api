@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
@@ -55,11 +56,9 @@ func TestRenderRequestCapturesHandlesEmptyAndNonJSONBodies(t *testing.T) {
 func TestExportRequestCapturesSupportsRenderedFormat(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.RequestCapture{}))
-	require.NoError(t, db.Create(&model.RequestCapture{
-		Id:          1,
-		RequestId:   "req-rendered",
-		Attempt:     1,
-		RequestBody: `{"prompt":"hello"}`,
+	require.NoError(t, db.Create([]model.RequestCapture{
+		{Id: 1, RequestId: "req-rendered", Attempt: 1, RequestBody: `{"prompt":"hello"}`, ResponseStatus: 503},
+		{Id: 2, RequestId: "req-rendered", Attempt: 2, RequestBody: `{"prompt":"hello"}`, ResponseStatus: 200},
 	}).Error)
 	gin.SetMode(gin.TestMode)
 
@@ -71,7 +70,16 @@ func TestExportRequestCapturesSupportsRenderedFormat(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Header().Get("Content-Type"), "text/plain")
 	assert.Contains(t, recorder.Body.String(), "Request ID: req-rendered")
-	assert.Contains(t, recorder.Body.String(), "\"prompt\": \"hello\"")
+	assert.Equal(t, 2, strings.Count(recorder.Body.String(), "\"prompt\": \"hello\""))
+
+	listRecorder := httptest.NewRecorder()
+	listContext, _ := gin.CreateTestContext(listRecorder)
+	listContext.Request = httptest.NewRequest(http.MethodGet, "/api/request-captures/?request_id=req-rendered", nil)
+	GetRequestCaptures(listContext)
+	require.Equal(t, http.StatusOK, listRecorder.Code)
+	assert.Equal(t, 1, strings.Count(listRecorder.Body.String(), `"request_body":`))
+	assert.Contains(t, listRecorder.Body.String(), `"response_status":503`)
+	assert.Contains(t, listRecorder.Body.String(), `"response_status":200`)
 
 	invalidRecorder := httptest.NewRecorder()
 	invalidContext, _ := gin.CreateTestContext(invalidRecorder)

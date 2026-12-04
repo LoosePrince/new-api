@@ -243,6 +243,41 @@ func storeRequestCaptureBody(body requestCaptureBody) (int64, error) {
 	return stored.Id, nil
 }
 
+// CollapseRequestCaptureBodies keeps one copy of each captured body per role
+// within a request, leaving the metadata for every upstream attempt intact.
+func CollapseRequestCaptureBodies(items []*RequestCapture) {
+	type bodyKey struct {
+		role      int
+		body      string
+		truncated bool
+	}
+	seen := make(map[bodyKey]struct{})
+	for _, capture := range items {
+		if capture == nil {
+			continue
+		}
+		for role, field := range [...]struct {
+			body      *string
+			truncated *bool
+		}{
+			{&capture.RequestBody, &capture.RequestTruncated},
+			{&capture.UpstreamRequestBody, &capture.UpstreamTruncated},
+			{&capture.ResponseBody, &capture.ResponseTruncated},
+		} {
+			if *field.body == "" {
+				continue
+			}
+			key := bodyKey{role, *field.body, *field.truncated}
+			if _, duplicate := seen[key]; duplicate {
+				*field.body = ""
+				*field.truncated = false
+				continue
+			}
+			seen[key] = struct{}{}
+		}
+	}
+}
+
 func hydrateRequestCaptureBodies(items []*RequestCapture) error {
 	bodyIDs := make(map[int64]struct{})
 	for _, capture := range items {

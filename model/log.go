@@ -1009,6 +1009,9 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 			for _, capture := range captures {
 				capturesByRequestID[capture.RequestId] = append(capturesByRequestID[capture.RequestId], capture)
 			}
+			for _, attempts := range capturesByRequestID {
+				CollapseRequestCaptureBodies(attempts)
+			}
 		}
 		for _, log := range logs {
 			if log.ChannelId != 0 {
