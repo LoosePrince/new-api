@@ -8154,6 +8154,8 @@
     "When disabled, the entire task plugin system stops serving, including factory and custom plugins.": "关闭后，整个任务插件系统停止服务，包括出厂插件和自定义插件。",
     "When enabled, prompts are scanned before reaching upstream models.": "启用后，提示将在到达上游模型之前被扫描。",
     "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
+    "Delete expired request records": "删除过期的请求记录",
+    "Remove captured records older than the retention window. Disabled by default; clearing records never deletes usage statistics.": "删除超过保留期的请求记录。默认关闭；清理请求记录不会删除使用统计。"
   }
 }

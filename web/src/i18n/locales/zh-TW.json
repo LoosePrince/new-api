@@ -8154,6 +8154,8 @@
     "When disabled, the entire task plugin system stops serving, including factory and custom plugins.": "關閉後，整個任務外掛系統停止服務，包括出廠外掛與自訂外掛。",
     "When enabled, prompts are scanned before reaching upstream models.": "啟用後，提示將在到達上游模型之前被掃描。",
     "Plugin routes": "外掛路由",
-    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}",
+    "Delete expired request records": "刪除過期的請求記錄",
+    "Remove captured records older than the retention window. Disabled by default; clearing records never deletes usage statistics.": "刪除超過保留期的請求記錄。預設關閉；清理請求記錄不會刪除使用統計。"
   }
 }

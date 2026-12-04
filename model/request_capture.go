@@ -26,6 +26,17 @@ const requestCaptureReuseSourceContextKey = "request_capture_reuse_source"
 
 const requestCaptureCleanupInterval = time.Hour
 
+// requestCaptureDeleteBatchSize bounds how many ids travel in one DELETE
+// statement. SQLite rejects statements that bind more than
+// SQLITE_MAX_VARIABLE_NUMBER parameters (32766 since 3.32), so deleting a
+// large capture history in a single IN list fails outright and leaves every
+// body row behind as an orphan.
+const requestCaptureDeleteBatchSize = 5000
+
+// requestCaptureLookupBatchSize is smaller than the delete batch because the
+// reference lookup binds the same ids once per body column, four times over.
+const requestCaptureLookupBatchSize = 4000
+
 var (
 	lastRequestCaptureCleanup  atomic.Int64
 	requestCaptureSequence     atomic.Int64
@@ -54,17 +65,24 @@ func nextRequestCaptureBodyID() int64 {
 	}
 }
 
-func scheduleRequestCaptureCleanup(retentionDays int) {
+func scheduleRequestCaptureCleanup(settings *operation_setting.LogSetting) {
+	if settings == nil || !settings.RequestCaptureAutoCleanupEnabled {
+		return
+	}
 	now := time.Now().Unix()
 	last := lastRequestCaptureCleanup.Load()
 	if now-last < int64(requestCaptureCleanupInterval.Seconds()) || !lastRequestCaptureCleanup.CompareAndSwap(last, now) {
 		return
 	}
+	retentionDays := settings.RequestCaptureRetentionDays
 	if retentionDays < 1 {
 		retentionDays = 30
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		// Bounded deletes make a long history take many round trips, so the
+		// window is generous. A run that still times out is harmless: the
+		// cleanup is idempotent and the next tick continues where it stopped.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		target := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
 		if _, err := DeleteOldRequestCaptures(ctx, target); err != nil {
@@ -434,7 +452,7 @@ func BeginRequestCapture(c *gin.Context, userID int, username, modelName string,
 	if !settings.RequestCaptureEnabled || c == nil {
 		return
 	}
-	scheduleRequestCaptureCleanup(settings.RequestCaptureRetentionDays)
+	scheduleRequestCaptureCleanup(settings)
 	capture := &RequestCapture{
 		Id:        nextRequestCaptureID(),
 		RequestId: c.GetString(common.RequestIdKey),
@@ -623,17 +641,23 @@ func deleteUnusedRequestCaptureBodies(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	var references []RequestCapture
-	if err := LOG_DB.WithContext(ctx).Select("request_body_id, upstream_request_body_id, response_body_id, replay_body_id").
-		Where("request_body_id IN ? OR upstream_request_body_id IN ? OR response_body_id IN ? OR replay_body_id IN ?", ids, ids, ids, ids).
-		Find(&references).Error; err != nil {
-		return err
-	}
-	used := make(map[int64]struct{}, len(references)*4)
-	for _, capture := range references {
-		for _, id := range []int64{capture.RequestBodyId, capture.UpstreamRequestBodyId, capture.ResponseBodyId, capture.ReplayBodyId} {
-			if id > 0 {
-				used[id] = struct{}{}
+	// Look the references up in chunks: the same id list is bound once per body
+	// column, so a single statement over a long history would exceed the
+	// driver's bound-parameter limit and fail the whole cleanup.
+	used := make(map[int64]struct{}, len(ids))
+	for start := 0; start < len(ids); start += requestCaptureLookupBatchSize {
+		chunk := ids[start:min(start+requestCaptureLookupBatchSize, len(ids))]
+		var references []RequestCapture
+		if err := LOG_DB.WithContext(ctx).Select("request_body_id, upstream_request_body_id, response_body_id, replay_body_id").
+			Where("request_body_id IN ? OR upstream_request_body_id IN ? OR response_body_id IN ? OR replay_body_id IN ?", chunk, chunk, chunk, chunk).
+			Find(&references).Error; err != nil {
+			return err
+		}
+		for _, capture := range references {
+			for _, id := range []int64{capture.RequestBodyId, capture.UpstreamRequestBodyId, capture.ResponseBodyId, capture.ReplayBodyId} {
+				if id > 0 {
+					used[id] = struct{}{}
+				}
 			}
 		}
 	}
@@ -646,10 +670,25 @@ func deleteUnusedRequestCaptureBodies(ctx context.Context, ids []int64) error {
 	if len(unused) == 0 {
 		return nil
 	}
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		return LOG_DB.WithContext(ctx).Exec("ALTER TABLE request_capture_bodies DELETE WHERE id IN ? SETTINGS mutations_sync = 1", unused).Error
+	return deleteRequestCaptureBodies(ctx, unused)
+}
+
+// deleteRequestCaptureBodies removes body rows in bounded batches so the id
+// list never outgrows the driver's bound-parameter limit.
+func deleteRequestCaptureBodies(ctx context.Context, ids []int64) error {
+	for start := 0; start < len(ids); start += requestCaptureDeleteBatchSize {
+		chunk := ids[start:min(start+requestCaptureDeleteBatchSize, len(ids))]
+		if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+			if err := LOG_DB.WithContext(ctx).Exec("ALTER TABLE request_capture_bodies DELETE WHERE id IN ? SETTINGS mutations_sync = 1", chunk).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if err := LOG_DB.WithContext(ctx).Where("id IN ?", chunk).Delete(&RequestCaptureBody{}).Error; err != nil {
+			return err
+		}
 	}
-	return LOG_DB.WithContext(ctx).Where("id IN ?", unused).Delete(&RequestCaptureBody{}).Error
+	return nil
 }
 
 func DeleteRequestCapture(id int64) error {

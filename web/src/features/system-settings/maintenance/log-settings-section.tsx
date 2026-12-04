@@ -62,6 +62,7 @@ const logSettingsSchema = z.object({
     request_cache_enabled: z.boolean(),
     request_capture_max_body_kb: z.number().int().min(1),
     request_capture_retention_days: z.number().int().min(1),
+    request_capture_auto_cleanup_enabled: z.boolean(),
   }),
   system_task_setting: z.object({
     retention_days: z.number().int().min(1),
@@ -83,6 +84,7 @@ type LogSettingsSectionProps = {
     'log_setting.request_cache_enabled': boolean
     'log_setting.request_capture_max_body_kb': number
     'log_setting.request_capture_retention_days': number
+    'log_setting.request_capture_auto_cleanup_enabled': boolean
     'system_task_setting.retention_days': number
   }
 }
@@ -115,6 +117,10 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
           props.defaultValues['log_setting.request_capture_max_body_kb'],
         request_capture_retention_days:
           props.defaultValues['log_setting.request_capture_retention_days'],
+        request_capture_auto_cleanup_enabled:
+          props.defaultValues[
+            'log_setting.request_capture_auto_cleanup_enabled'
+          ],
       },
       system_task_setting: {
         retention_days:
@@ -165,6 +171,10 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
       [
         'log_setting.request_capture_retention_days',
         values.log_setting.request_capture_retention_days,
+      ],
+      [
+        'log_setting.request_capture_auto_cleanup_enabled',
+        values.log_setting.request_capture_auto_cleanup_enabled,
       ],
       [
         'system_task_setting.retention_days',
@@ -330,6 +340,29 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                     </FormControl>
                     <FormMessage />
                   </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='log_setting.request_capture_auto_cleanup_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Delete expired request records')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Remove captured records older than the retention window. Disabled by default; clearing records never deletes usage statistics.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </SettingsSwitchItem>
                 )}
               />
               <FormField

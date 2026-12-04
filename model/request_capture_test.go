@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -72,4 +74,71 @@ func TestRequestCaptureBodiesDeduplicateAndHydrate(t *testing.T) {
 	require.NoError(t, DeleteRequestCapture(2))
 	require.NoError(t, db.Model(&RequestCaptureBody{}).Count(&storedCount).Error)
 	assert.EqualValues(t, 0, storedCount)
+}
+
+// TestDeleteOldRequestCapturesBatchesLargeHistory guards the bound-parameter
+// limit: a single IN list over more than SQLITE_MAX_VARIABLE_NUMBER ids used to
+// fail the whole cleanup, leaving every body row behind as an orphan.
+func TestDeleteOldRequestCapturesBatchesLargeHistory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&RequestCapture{}, &RequestCaptureBody{}))
+	previous := LOG_DB
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = previous })
+
+	// Comfortably past one delete batch so the chunking loop runs more than once.
+	const total = requestCaptureDeleteBatchSize*2 + 17
+	captures := make([]RequestCapture, 0, total)
+	bodies := make([]RequestCaptureBody, 0, total)
+	for i := 0; i < total; i++ {
+		bodyID := int64(i + 1)
+		bodies = append(bodies, RequestCaptureBody{
+			Id:          bodyID,
+			ContentHash: fmt.Sprintf("hash-%d", bodyID),
+			CreatedAt:   1,
+			Body:        "{}",
+		})
+		captures = append(captures, RequestCapture{
+			Id:            int64(i + 1),
+			CreatedAt:     1,
+			RequestBodyId: bodyID,
+		})
+	}
+	require.NoError(t, db.CreateInBatches(bodies, 1000).Error)
+	require.NoError(t, db.CreateInBatches(captures, 1000).Error)
+
+	deleted, err := DeleteOldRequestCaptures(context.Background(), 2)
+	require.NoError(t, err)
+	assert.EqualValues(t, total, deleted)
+
+	var remainingCaptures, remainingBodies int64
+	require.NoError(t, db.Model(&RequestCapture{}).Count(&remainingCaptures).Error)
+	require.NoError(t, db.Model(&RequestCaptureBody{}).Count(&remainingBodies).Error)
+	assert.EqualValues(t, 0, remainingCaptures)
+	assert.EqualValues(t, 0, remainingBodies)
+}
+
+// TestDeleteOldRequestCapturesKeepsReferencedBodies makes sure the batched
+// cleanup still refuses to drop a body another capture still points at.
+func TestDeleteOldRequestCapturesKeepsReferencedBodies(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&RequestCapture{}, &RequestCaptureBody{}))
+	previous := LOG_DB
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = previous })
+
+	shared := RequestCaptureBody{Id: 7, ContentHash: "shared", CreatedAt: 1, Body: "{}"}
+	require.NoError(t, db.Create(&shared).Error)
+	// The expired capture is deleted; the fresh one keeps the shared body alive.
+	require.NoError(t, db.Create(&RequestCapture{Id: 1, CreatedAt: 1, RequestBodyId: shared.Id}).Error)
+	require.NoError(t, db.Create(&RequestCapture{Id: 2, CreatedAt: 100, ResponseBodyId: shared.Id}).Error)
+
+	_, err = DeleteOldRequestCaptures(context.Background(), 2)
+	require.NoError(t, err)
+
+	var remainingBodies int64
+	require.NoError(t, db.Model(&RequestCaptureBody{}).Count(&remainingBodies).Error)
+	assert.EqualValues(t, 1, remainingBodies)
 }
