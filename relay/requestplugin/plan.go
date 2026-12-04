@@ -5,6 +5,7 @@ package requestplugin
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,7 +36,7 @@ const (
 // stageEffects are the effect types each stage may return. egress is
 // read-only.
 var stageEffects = map[string][]string{
-	StageIngress:  {requestpatch.EffectJSONPatch, requestpatch.EffectMediaText},
+	StageIngress:  {requestpatch.EffectJSONPatch, requestpatch.EffectMediaText, requestpatch.EffectMediaReencode},
 	StageRequest:  {requestpatch.EffectReasoningSet},
 	StageOutbound: {requestpatch.EffectJSONPatch, requestpatch.EffectHeaderPatch, requestpatch.EffectMediaReencode, requestpatch.EffectMediaText},
 	StageEgress:   nil,
@@ -76,7 +77,9 @@ type Plan struct {
 	// disabled or has no request processing part.
 	plugins map[string]*jsplugin.LoadedPlugin
 	// ingressRan holds the instances in scope at the request's ingress.
-	ingressRan map[string]bool
+	ingressRan   map[string]bool
+	requestRetry attemptStageResult
+	ingressRetry attemptStageResult
 	// reports is set when an instance's plugin exports the report hook;
 	// response then captures what the gateway writes to the client, once
 	// such an instance is in scope.
@@ -345,11 +348,65 @@ type Outcome struct {
 	Failed   *Failure
 }
 
+// attemptStageInput identifies equivalent retries without retaining their input
+// buffers. Attempt number is intentionally excluded: a reused hook observes
+// the attempt on which it actually ran.
+type attemptStageInput struct {
+	body, form                      [sha256.Size]byte
+	format, path, model, group      string
+	upstreamModel, effort, boundary string
+	channel                         jsplugin.TransformChannel
+	unpriced                        bool
+}
+
+type attemptStageResult struct {
+	input   attemptStageInput
+	scope   []*request_plugin_setting.Instance
+	outcome Outcome
+}
+
 // Run runs call.Stage on the instances in scope. It stops at the first
 // rejection or failure of an instance whose plugin is not optional.
-func (p *Plan) Run(ctx context.Context, call Call) Outcome {
-	outcome := Outcome{Body: call.Body, Headers: call.Headers}
-	for _, instance := range p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound) {
+func (p *Plan) Run(ctx context.Context, call Call) (outcome Outcome) {
+	scope := p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound)
+	var retry *attemptStageResult
+	if len(scope) > 0 && call.Stage == StageRequest {
+		retry = &p.requestRetry
+	} else if len(scope) > 0 && call.Stage == StageIngress && call.Late {
+		retry = &p.ingressRetry
+	}
+	if retry != nil && call.Body != nil && len(scope) > 0 {
+		input := attemptStageInput{
+			body: sha256.Sum256(call.Body), format: call.Format, path: call.Path,
+			model: call.Model, group: call.Group, upstreamModel: call.UpstreamModel,
+			effort: call.Effort, unpriced: call.Unpriced,
+		}
+		if call.Channel != nil {
+			input.channel = *call.Channel
+		}
+		if call.form != nil {
+			input.boundary = call.form.boundary
+			input.form = sha256.Sum256(call.form.raw)
+		}
+		if retry.input == input && slices.Equal(retry.scope, scope) {
+			outcome = retry.outcome
+			outcome.Steps = slices.Clone(outcome.Steps)
+			for i := range outcome.Steps {
+				outcome.Steps[i].Reused = true
+				outcome.Steps[i].DurationMS = 0
+			}
+			outcome.Record = cloneStageRecord(outcome.Record)
+			return outcome
+		}
+		defer func() {
+			if outcome.Rejected == nil && outcome.Failed == nil {
+				*retry = attemptStageResult{input: input, scope: scope, outcome: outcome}
+				retry.outcome.Record = cloneStageRecord(outcome.Record)
+			}
+		}()
+	}
+	outcome = Outcome{Body: call.Body, Headers: call.Headers}
+	for _, instance := range scope {
 		if call.Stage == StageIngress {
 			if call.Late && p.ingressRan[instance.ID] {
 				continue
@@ -427,6 +484,16 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 	return outcome
 }
 
+// cloneStageRecord separates cached entries from the override marks added
+// later to the audit record of each attempt.
+func cloneStageRecord(record []relaycommon.RequestPluginRecord) []relaycommon.RequestPluginRecord {
+	cloned := slices.Clone(record)
+	for i := range cloned {
+		cloned[i].Changes = slices.Clone(cloned[i].Changes)
+	}
+	return cloned
+}
+
 // change is what one instance asked for, checked and ready to commit, with
 // its public record.
 type change struct {
@@ -452,7 +519,7 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	}
 	for index, item := range media {
 		entry := jsplugin.TransformMedia{Index: index, Path: item.path, MimeType: item.mime, Bytes: item.size()}
-		if call.Stage == StageOutbound {
+		if call.Stage == StageIngress || call.Stage == StageOutbound {
 			entry.Width, entry.Height = item.dimensions()
 		}
 		request.Media = append(request.Media, entry)

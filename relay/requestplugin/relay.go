@@ -73,7 +73,9 @@ func SubmitIngress(c *gin.Context, format types.RelayFormat, model string) (bool
 
 func (p *Plan) ingress(c *gin.Context, format types.RelayFormat, model string) (bool, []relaycommon.RequestPluginStep, []relaycommon.RequestPluginRecord, *types.NewAPIError) {
 	c.Set(planContextKey, p)
-	group := requestGroup(c)
+	// An auto-group selection can change on fallback. Its ingress policies
+	// apply at the attempt boundary, so their effects stay with that group.
+	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	p.capture(c, group, model, 0, nil)
 	if len(p.scope(StageIngress, group, model, 0, nil)) == 0 {
 		return false, nil, nil, nil

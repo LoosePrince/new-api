@@ -528,7 +528,7 @@ func TestImageCompressPlugin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := runRequestPlugin(t, "image-compress", "outbound", tc.config, jsplugin.TransformRequest{
+			result := runRequestPlugin(t, "image-compress", "ingress", tc.config, jsplugin.TransformRequest{
 				Body:  json.RawMessage(`{"model": "gpt-test", "messages": []}`),
 				Media: media,
 			})

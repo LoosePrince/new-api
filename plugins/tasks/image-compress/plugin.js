@@ -106,7 +106,9 @@ const LOSSLESS_TYPES = ["image/png", "image/gif"];
 // The host takes at most 32 effects from one call; later images stay as sent.
 const MAX_EFFECTS = 32;
 
-export function outbound(ctx, req) {
+// Compress the client request once at ingress so upstream fallback attempts
+// reuse the same transformed media instead of repeating the operation.
+export function ingress(ctx, req) {
   const config = ctx.config || {};
   const lossless = config.mode !== "lossy";
   const effects = [];

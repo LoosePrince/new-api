@@ -2066,6 +2066,41 @@ export function outbound(ctx, req) {
 	assert.Equal(t, "door", gjson.Get(errorLog.Other, `admin_info.request_plugins.0.instance`).Str)
 }
 
+func TestRequestPluginsReuseIngressAfterUpstreamFailure(t *testing.T) {
+	previousRetry := common.RetryTimes
+	common.RetryTimes = 1
+	t.Cleanup(func() { common.RetryTimes = previousRetry })
+	harness := newRelayHarness(t)
+	registerRelayPlugin(t, `export const meta = {apiVersion: 1, key: "rp-retry", name: "Retry", version: "1.0.0", author: {name: "Test"}};
+export function ingress(ctx) {
+  return {action: "continue", effects: [{type: "json.patch", ops: [{op: "add", path: "/user", value: String(ctx.attempt)}]}]};
+}`)
+	setInstances := func(instances string) {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: instances}))
+	}
+	t.Cleanup(func() { setInstances("[]") })
+	setInstances(`[{"id":"bound","name":"Bound","plugin":"rp-retry","enabled":true}]`)
+	channel := harness.newChannel(constant.ChannelTypeOpenAI, "sk-upstream")
+	channel.SetSetting(dto.ChannelSettings{RequestPlugins: []string{"bound"}})
+	harness.install(t, channel)
+	harness.upstream.respond = func(w http.ResponseWriter, attempt int, request capturedRequest) {
+		if attempt == 1 {
+			respondWith(http.StatusServiceUnavailable, "application/json", `{"error":{"message":"busy"}}`)(w, attempt, request)
+			return
+		}
+		writeChat(w, request)
+	}
+
+	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
+
+	require.Equal(t, http.StatusOK, outcome.status, outcome.body)
+	requests := harness.upstream.captured()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "0", gjson.Get(requests[0].Body, "user").Str)
+	assert.JSONEq(t, requests[0].Body, requests[1].Body)
+	assert.True(t, gjson.Get(outcome.log.Other, `admin_info.request_plugins.#(reused==true).reused`).Bool(), outcome.log.Other)
+}
+
 // The channel's own settings win over request plugins: its param override
 // runs after the outbound stage and its header override after the plugin
 // headers. Egress checks the body the upstream receives, and the record marks

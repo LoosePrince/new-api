@@ -408,6 +408,42 @@ func TestIngressWritesBackTheBody(t *testing.T) {
 	}
 }
 
+func TestRequestStageReusesOnlyMatchingAttemptInput(t *testing.T) {
+	setupPlugins(t, `[
+		{"id":"global","name":"Global","plugin":"rp-stages","enabled":true,"global":true,"config":{"effects":{"request":[{"type":"reasoning.set","effort":"low"}]}}},
+		{"id":"bound","name":"Bound","plugin":"rp-stages","enabled":true,"config":{"effects":{"request":[{"type":"reasoning.set","effort":"high","override":true}]}}}
+	]`)
+	c := newContext(`{"model":"gpt","messages":[]}`, "default")
+	_, _, apiErr := Ingress(c, types.RelayFormatOpenAI)
+	require.Nil(t, apiErr)
+
+	for _, tc := range []struct {
+		channel int
+		bound   []string
+		effort  string
+		want    string
+		reused  bool
+	}{
+		{7, []string{"bound"}, "", "high", false},
+		{7, []string{"bound"}, "", "high", true},
+		{8, nil, "", "low", false},
+		{8, nil, "medium", "", false},
+	} {
+		info := newInfo(tc.bound...)
+		info.ChannelId = tc.channel
+		info.Request = &dto.GeneralOpenAIRequest{Model: "gpt"}
+		effect, apiErr := Request(c, info, tc.effort)
+		require.Nil(t, apiErr)
+		if tc.want == "" {
+			assert.Nil(t, effect)
+		} else {
+			require.NotNil(t, effect)
+			assert.Equal(t, tc.want, effect.Effort)
+		}
+		assert.Equal(t, tc.reused, stepOf(t, info.RequestPluginSteps, "global", StageRequest).Reused)
+	}
+}
+
 func TestPatchOverTheBodyLimit(t *testing.T) {
 	limit := constant.MaxRequestBodyMB
 	constant.MaxRequestBodyMB = 1
@@ -1961,6 +1997,14 @@ func TestTaskSubmissionStages(t *testing.T) {
 	assert.True(t, changed)
 	assert.JSONEq(t, `{"model":"veo","prompt":"clean","duration":10}`, string(storedBody(t, c)))
 	assert.Equal(t, "continue", stepOf(t, info.RequestPluginSteps, "late", StageIngress).Action)
+
+	retry := newInfo("late")
+	retry.OriginModelName, retry.RelayFormat, retry.RetryIndex = "veo", types.RelayFormatTask, 1
+	changed, apiErr = TaskAttempt(c, retry)
+	require.Nil(t, apiErr)
+	assert.True(t, changed)
+	assert.JSONEq(t, `{"model":"veo","prompt":"clean","duration":10}`, string(storedBody(t, c)))
+	assert.True(t, stepOf(t, retry.RequestPluginSteps, "late", StageIngress).Reused)
 
 	// The next attempt, on a channel without it, starts from the body the
 	// request's ingress left; the one after changes nothing.

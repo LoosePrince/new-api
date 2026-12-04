@@ -35,6 +35,7 @@ type RequestPluginStep struct {
 	Effects    int                    `json:"effects"`
 	Findings   []RequestPluginFinding `json:"findings,omitempty"`
 	DurationMS int64                  `json:"duration_ms"`
+	Reused     bool                   `json:"reused,omitempty"`
 	// Error is the class of a failure.
 	Error string `json:"error_class,omitempty"`
 }
