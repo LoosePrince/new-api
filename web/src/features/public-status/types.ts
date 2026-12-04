@@ -58,11 +58,21 @@ export interface PublicStatusModel {
 }
 
 export interface PublicStatusSummary {
+  /** Upstream attempt health; model cards use this status. */
   status: PublicServiceStatus
+  upstream_status?: PublicServiceStatus
+  /** Client-visible success across complete requests, including fallback. */
+  request_status?: PublicServiceStatus
   latency_ms: number
   availability_7d: number | null
   availability_30d: number | null
   attempts: number
+  request_availability_7d?: number | null
+  request_availability_30d?: number | null
+  request_attempts?: number
+  request_latency_ms?: number
+  request_history?: PublicStatusDay[]
+  request_today?: PublicStatusHour[]
   channel_count: number
   model_count: number
   history: PublicStatusDay[]

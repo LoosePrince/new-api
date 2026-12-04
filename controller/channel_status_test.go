@@ -182,12 +182,12 @@ func TestPublicChannelStatusReportsPerModelAvailability(t *testing.T) {
 
 	logs := []model.Log{
 		// Healthy model on the primary channel.
-		{ChannelId: 1, ModelName: "gpt-4o", Type: model.LogTypeConsume, CreatedAt: dayStart + 10, UseTime: 2, RequestId: "a"},
-		{ChannelId: 1, ModelName: "gpt-4o", Type: model.LogTypeConsume, CreatedAt: dayStart + 20, UseTime: 4, RequestId: "b"},
-		// Failing model on the backup channel.
-		{ChannelId: 2, ModelName: "claude", Type: model.LogTypeError, CreatedAt: dayStart + 30, UseTime: 0, RequestId: "c"},
+		{ChannelId: 1, ModelName: "gpt-4o", Type: model.LogTypeConsume, CreatedAt: dayStart - 20, UseTime: 2, RequestId: "a"},
+		{ChannelId: 1, ModelName: "gpt-4o", Type: model.LogTypeConsume, CreatedAt: dayStart - 10, UseTime: 4, RequestId: "b"},
+		// The first attempt fails, then the primary channel answers request b.
+		{ChannelId: 2, ModelName: "claude", Type: model.LogTypeError, CreatedAt: dayStart - 30, RequestId: "b"},
 		// Disabled channel: intentionally out of the public report.
-		{ChannelId: 3, ModelName: "gemini", Type: model.LogTypeConsume, CreatedAt: dayStart + 40, UseTime: 1, RequestId: "d"},
+		{ChannelId: 3, ModelName: "gemini", Type: model.LogTypeConsume, CreatedAt: dayStart - 5, UseTime: 1, RequestId: "d"},
 	}
 	for i := range logs {
 		require.NoError(t, db.Create(&logs[i]).Error)
@@ -198,9 +198,33 @@ func TestPublicChannelStatusReportsPerModelAvailability(t *testing.T) {
 
 	summary, ok := data["summary"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "degraded", summary["status"], "two successes out of three attempts on enabled channels")
+	assert.Equal(t, "degraded", summary["status"], "two successes out of three upstream attempts on enabled channels")
+	assert.Equal(t, summary["status"], summary["upstream_status"])
+	assert.Equal(t, "normal", summary["request_status"], "both client requests succeeded")
+	assert.EqualValues(t, 2, summary["request_attempts"])
+	assert.EqualValues(t, 100, summary["request_availability_7d"])
+	assert.EqualValues(t, 100, summary["request_availability_30d"])
+	// Request latency comes from each request's final row: the success 2s and
+	// 4s rows, not the failed first attempt of request b.
+	assert.EqualValues(t, 3000, summary["request_latency_ms"])
+	requestHistory, ok := summary["request_history"].([]any)
+	require.True(t, ok)
+	require.Len(t, requestHistory, channelStatusHistoryDays-1)
+	assert.Equal(t, "normal", requestHistory[len(requestHistory)-1].(map[string]any)["status"])
+	assert.EqualValues(t, 100, requestHistory[len(requestHistory)-1].(map[string]any)["availability"])
+	requestToday, ok := summary["request_today"].([]any)
+	require.True(t, ok)
+	assert.NotEmpty(t, requestToday)
 	assert.EqualValues(t, 2, summary["channel_count"])
 	assert.EqualValues(t, 2, summary["model_count"])
+
+	compact := callPublicChannelStatus(t, "?summary=1")
+	compactSummary, ok := compact["summary"].(map[string]any)
+	require.True(t, ok)
+	for _, key := range []string{"status", "upstream_status", "request_status", "request_attempts", "request_latency_ms", "request_availability_7d", "request_availability_30d"} {
+		assert.Equal(t, summary[key], compactSummary[key], key)
+	}
+	assert.Empty(t, compact["models"])
 
 	models, ok := data["models"].([]any)
 	require.True(t, ok)

@@ -50,6 +50,54 @@ func openChannelStatusLogDB(t *testing.T, dialect string) *gorm.DB {
 	return db
 }
 
+func TestGetRequestStatusMetricsCountsFinalLoggedOutcomes(t *testing.T) {
+	const day = int64(86400)
+	const today = 24000 * day
+	const retry = `{"admin_info":{"request_policy":[{"decision":{"action":"failure"}},{"decision":{"action":"retry"}}]}}`
+	const stop = `{"admin_info":{"request_policy":[{"decision":{"action":"failure"}},{"decision":{"action":"stop"}}]}}`
+
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openChannelStatusLogDB(t, dialect)
+			previousLogDB := LOG_DB
+			LOG_DB = db
+			t.Cleanup(func() { LOG_DB = previousLogDB })
+
+			logs := []Log{
+				// Fallback crosses midnight; only its success belongs in the results.
+				{RequestId: "fallback", ChannelId: 1, Type: LogTypeError, CreatedAt: today - 1, Other: retry},
+				{RequestId: "fallback", ChannelId: 2, Type: LogTypeConsume, CreatedAt: today + 1},
+				// A terminal failure supersedes an earlier retry and consume in the same second.
+				{RequestId: "failed", ChannelId: 1, Type: LogTypeError, CreatedAt: today + 2, Other: retry},
+				{RequestId: "failed", ChannelId: 2, Type: LogTypeConsume, CreatedAt: today + 3},
+				{RequestId: "failed", ChannelId: 2, Type: LogTypeError, CreatedAt: today + 3, Other: stop},
+				// Billing can still produce a consume row after a stream sends a failure.
+				{RequestId: "stream", ChannelId: 2, Type: LogTypeConsume, CreatedAt: today + 4, Other: `{"stream_status":{"status":"ok","response_status":"failed"}}`},
+				{RequestId: "timeout", ChannelId: 2, Type: LogTypeConsume, CreatedAt: today + 5, Other: `{"stream_status":{"status":"error","end_reason":"timeout"}}`},
+				// A retry missing a final log must not masquerade as a terminal failure.
+				{RequestId: "unobserved", ChannelId: 1, Type: LogTypeError, CreatedAt: today + 6, Other: retry},
+				// Legacy rows without IDs count individually. A plain consume row is still a success.
+				{ChannelId: 1, Type: LogTypeError, CreatedAt: today + 7},
+				{ChannelId: 1, Type: LogTypeConsume, CreatedAt: today + 8},
+				{ChannelId: 1, Type: LogTypeConsume, CreatedAt: today + 9},
+				{ChannelId: 2, Type: LogTypeError, CreatedAt: today + 60},
+			}
+			for i := range logs {
+				require.NoError(t, db.Create(&logs[i]).Error)
+			}
+
+			metrics, err := GetRequestStatusMetrics(today-day, today+30, day)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []ChannelStatusMetric{
+				{ChannelID: 1, Day: today, Type: LogTypeError, Count: 1, LastActivity: today + 7},
+				{ChannelID: 1, Day: today, Type: LogTypeConsume, Count: 2, LastActivity: today + 9},
+				{ChannelID: 2, Day: today, Type: LogTypeConsume, Count: 1, LastActivity: today + 1},
+				{ChannelID: 2, Day: today, Type: LogTypeError, Count: 3, LastActivity: today + 5},
+			}, metrics)
+		})
+	}
+}
+
 func TestGetChannelStatusMetricsGroupsPerDayAndType(t *testing.T) {
 	const day = int64(86400)
 	dayStart := int64(20000 * day)

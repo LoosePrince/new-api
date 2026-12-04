@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { PublicStatusOverviewCard } from '../components/status-overview-card'
@@ -37,13 +37,57 @@ function summary(): PublicStatusSummary {
 }
 
 describe('public status overview card', () => {
-  it('shows every headline figure while both sections are published', () => {
+  it('shows separate grades, counts and rates for upstream attempts and final requests', () => {
+    render(
+      <PublicStatusOverviewCard
+        summary={{
+          ...summary(),
+          upstream_status: 'degraded',
+          request_status: 'normal',
+          request_availability_7d: 100,
+          request_availability_30d: 97.5,
+          request_attempts: 112,
+          request_latency_ms: 2400,
+          request_history: [{ day: 1, status: 'normal', availability: 100 }],
+          request_today: [{ hour: 1, status: 'normal', availability: 50 }],
+        }}
+      />
+    )
+
+    const upstream = screen.getByRole('region', {
+      name: 'Upstream service status',
+    })
+    const requests = screen.getByRole('region', {
+      name: 'Request success status',
+    })
+    expect(within(upstream).getByText('Channels:')).toBeInTheDocument()
+    expect(within(upstream).getByText('Models:')).toBeInTheDocument()
+    expect(within(upstream).getByText('Attempts:')).toBeInTheDocument()
+    expect(
+      within(upstream).getByText('Partially degraded', { selector: 'p' })
+    ).toBeInTheDocument()
+    expect(within(upstream).getByText('99.5%')).toBeInTheDocument()
+    expect(within(requests).getByText('Operating normally')).toBeInTheDocument()
+    expect(within(requests).getByText('112')).toBeInTheDocument()
+    expect(within(requests).getByText('100%')).toBeInTheDocument()
+    expect(within(requests).getByText('97.5%')).toBeInTheDocument()
+    expect(within(requests).getByText('2,400 ms')).toBeInTheDocument()
+  })
+
+  it('keeps legacy upstream status and shows no data for missing request metrics', () => {
     render(<PublicStatusOverviewCard summary={summary()} />)
 
-    expect(screen.getByText('Channels:')).toBeInTheDocument()
-    expect(screen.getByText('Models:')).toBeInTheDocument()
-    expect(screen.getByText('Attempts:')).toBeInTheDocument()
-    expect(screen.getByText('7-day availability')).toBeInTheDocument()
+    const upstream = screen.getByRole('region', {
+      name: 'Upstream service status',
+    })
+    const requests = screen.getByRole('region', {
+      name: 'Request success status',
+    })
+    expect(
+      within(upstream).getByText('Operating normally', { selector: 'p' })
+    ).toBeInTheDocument()
+    expect(within(requests).getByText('No traffic')).toBeInTheDocument()
+    expect(within(requests).getAllByText('—')).toHaveLength(3)
   })
 
   it('drops the channel count when channel details are unpublished', () => {
@@ -64,15 +108,32 @@ describe('public status overview card', () => {
     expect(screen.getByText('Channels:')).toBeInTheDocument()
   })
 
-  it('renders the strip for the days and the hours of today', () => {
-    const { container } = render(
-      <PublicStatusOverviewCard summary={summary()} />
+  it('renders one strip per status, each split into days and hours', () => {
+    render(
+      <PublicStatusOverviewCard
+        summary={{
+          ...summary(),
+          request_history: [{ day: 2, status: 'degraded', availability: 70 }],
+          request_today: [
+            { hour: 2, status: 'normal', availability: 100 },
+            { hour: 3, status: 'no_traffic', availability: null },
+          ],
+        }}
+      />
     )
 
-    const groups = container.querySelectorAll('[role="group"]')
-    expect(groups).toHaveLength(1)
-    const [dayCells, hourCells] = groups[0].children
-    expect(dayCells.children).toHaveLength(1)
-    expect(hourCells.children).toHaveLength(1)
+    const upstream = screen.getByRole('region', {
+      name: 'Upstream service status',
+    })
+    const requests = screen.getByRole('region', {
+      name: 'Request success status',
+    })
+    const upstreamGroups = within(upstream).getAllByRole('group')
+    const requestGroups = within(requests).getAllByRole('group')
+    expect(upstreamGroups).toHaveLength(1)
+    expect(requestGroups).toHaveLength(1)
+    const [requestDayCells, requestHourCells] = requestGroups[0].children
+    expect(requestDayCells.children).toHaveLength(1)
+    expect(requestHourCells.children).toHaveLength(2)
   })
 })

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PublicStatusSummary } from '@/features/public-status/types'
@@ -38,6 +38,11 @@ vi.mock('@tanstack/react-router', () => ({
 function summary(status: PublicStatusSummary['status']): PublicStatusSummary {
   return {
     status,
+    request_status: 'normal',
+    request_availability_7d: 100,
+    request_availability_30d: 98.5,
+    request_attempts: 110,
+    request_latency_ms: 2400,
     latency_ms: 1200,
     availability_7d: 99.5,
     availability_30d: 99.1,
@@ -78,20 +83,32 @@ describe('public service status bar', () => {
   it('splits the strip into days and the hours of today', () => {
     usePublicServiceStatus.mockReturnValue({
       enabled: true,
-      summary: summary('normal'),
+      summary: summary('degraded'),
       detailed: false,
       pageEnabled: true,
       isPending: false,
     })
 
-    const { container } = render(<ServiceStatusBar />)
+    render(<ServiceStatusBar />)
 
-    expect(screen.getByText('Operating normally')).toBeInTheDocument()
-    expect(screen.getByText('99.5%')).toBeInTheDocument()
+    const upstream = screen.getByRole('region', {
+      name: 'Upstream service status',
+    })
+    const requests = screen.getByRole('region', {
+      name: 'Request success status',
+    })
+    expect(within(upstream).getByText('Partially degraded')).toBeInTheDocument()
+    expect(within(upstream).getByText('99.5%')).toBeInTheDocument()
+    expect(within(requests).getByText('Operating normally')).toBeInTheDocument()
+    expect(within(requests).getByText('100%')).toBeInTheDocument()
+    expect(within(requests).getByText('2,400 ms')).toBeInTheDocument()
 
-    const groups = container.querySelectorAll('[role="group"]')
-    expect(groups).toHaveLength(1)
-    const [dayCells, hourCells] = groups[0].children
+    // Compact mode still renders a strip and the same figures per status.
+    const upstreamGroups = within(upstream).getAllByRole('group')
+    const requestGroups = within(requests).getAllByRole('group')
+    expect(upstreamGroups).toHaveLength(1)
+    expect(requestGroups).toHaveLength(1)
+    const [dayCells, hourCells] = upstreamGroups[0].children
     // Two completed days plus three elapsed hours, never one cell per model.
     expect(dayCells.children).toHaveLength(2)
     expect(hourCells.children).toHaveLength(3)
@@ -109,10 +126,20 @@ describe('public service status bar', () => {
     render(<ServiceStatusBar />)
 
     // The detailed overview carries the same headline figures as the page.
-    expect(screen.getByText('Overall service status')).toBeInTheDocument()
-    expect(screen.getByText('7-day availability')).toBeInTheDocument()
-    expect(screen.getByText('30-day availability')).toBeInTheDocument()
-    expect(screen.getByText('Average latency')).toBeInTheDocument()
+    const upstream = screen.getByRole('region', {
+      name: 'Upstream service status',
+    })
+    const requests = screen.getByRole('region', {
+      name: 'Request success status',
+    })
+    expect(
+      within(upstream).getByText('30-day upstream availability')
+    ).toBeInTheDocument()
+    expect(within(upstream).getByText('Average latency')).toBeInTheDocument()
+    expect(
+      within(requests).getByText('30-day request success')
+    ).toBeInTheDocument()
+    expect(within(requests).getByText('98.5%')).toBeInTheDocument()
   })
 
   it('hides the status page link when the page is not published', () => {
@@ -126,8 +153,12 @@ describe('public service status bar', () => {
 
     render(<ServiceStatusBar />)
 
-    expect(screen.queryByText('View service status')).not.toBeInTheDocument()
-    expect(screen.getByText('Operating normally')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'View service status' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('region', { name: 'Upstream service status' })
+    ).toBeInTheDocument()
   })
 
   it('shows a live check while the first status request is pending', () => {

@@ -53,15 +53,24 @@ type publicStatusModel struct {
 }
 
 type publicStatusSummary struct {
-	Status          string             `json:"status"`
-	LatencyMS       float64            `json:"latency_ms"`
-	Availability7D  *float64           `json:"availability_7d"`
-	Availability30D *float64           `json:"availability_30d"`
-	Attempts        int64              `json:"attempts"`
-	ChannelCount    int                `json:"channel_count"`
-	ModelCount      int                `json:"model_count"`
-	History         []publicStatusDay  `json:"history"`
-	Today           []publicStatusHour `json:"today"`
+	// Status is retained as the upstream status for older clients.
+	Status                 string             `json:"status"`
+	UpstreamStatus         string             `json:"upstream_status"`
+	RequestStatus          string             `json:"request_status"`
+	LatencyMS              float64            `json:"latency_ms"`
+	Availability7D         *float64           `json:"availability_7d"`
+	Availability30D        *float64           `json:"availability_30d"`
+	Attempts               int64              `json:"attempts"`
+	RequestAvailability7D  *float64           `json:"request_availability_7d"`
+	RequestAvailability30D *float64           `json:"request_availability_30d"`
+	RequestAttempts        int64              `json:"request_attempts"`
+	RequestLatencyMS       float64            `json:"request_latency_ms"`
+	RequestHistory         []publicStatusDay  `json:"request_history"`
+	RequestToday           []publicStatusHour `json:"request_today"`
+	ChannelCount           int                `json:"channel_count"`
+	ModelCount             int                `json:"model_count"`
+	History                []publicStatusDay  `json:"history"`
+	Today                  []publicStatusHour `json:"today"`
 }
 
 type publicChannelStatusResponse struct {
@@ -125,6 +134,16 @@ func GetPublicChannelStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	requestMetrics, err := model.GetRequestStatusMetrics(startDay, now, channelStatusDaySeconds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	requestHourlyMetrics, err := model.GetRequestStatusMetrics(today, now, channelStatusHourSeconds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 
 	channels := make([]*model.Channel, 0)
 	if err := model.DB.Omit("key").Find(&channels).Error; err != nil {
@@ -148,6 +167,10 @@ func GetPublicChannelStatus(c *gin.Context) {
 	aggregates := make(map[string]*publicStatusModelAggregate)
 	site30D := channelStatusAggregate{}
 	site7D := channelStatusAggregate{}
+	requestSite30D := channelStatusAggregate{}
+	requestSite7D := channelStatusAggregate{}
+	requestDays := make(map[int64]*channelStatusAggregate)
+	requestHours := make(map[int64]*channelStatusAggregate)
 	siteDays := make(map[int64]*channelStatusAggregate)
 	siteHours := make(map[int64]*channelStatusAggregate)
 	servedChannels := make(map[int]struct{}, len(channels))
@@ -188,6 +211,28 @@ func GetPublicChannelStatus(c *gin.Context) {
 		servedModels[metric.ModelName] = struct{}{}
 	}
 
+	for _, metric := range requestMetrics {
+		if metric.ChannelID > 0 {
+			if _, ok := enabledChannels[metric.ChannelID]; !ok {
+				continue
+			}
+		}
+		requestSite30D.add(metric)
+		if metric.Day >= sevenDayStart {
+			requestSite7D.add(metric)
+		}
+		addPublicStatusBucket(requestDays, metric.Day, metric)
+	}
+
+	for _, metric := range requestHourlyMetrics {
+		if metric.ChannelID > 0 {
+			if _, ok := enabledChannels[metric.ChannelID]; !ok {
+				continue
+			}
+		}
+		addPublicStatusBucket(requestHours, metric.Day, metric)
+	}
+
 	// Today repeats the same traffic in hourly buckets, so it only feeds the
 	// hourly cells and never the 7- or 30-day totals counted above.
 	for _, metric := range hourlyMetrics {
@@ -219,15 +264,23 @@ func GetPublicChannelStatus(c *gin.Context) {
 		ModelsEnabled:   settings.ChannelStatusModelsEnabled,
 		ChannelsVisible: settings.ChannelStatusChannelMode != setting.PublicChannelStatusChannelModeNone,
 		Summary: publicStatusSummary{
-			Status:          channelHealthStatus(site7D.availability()),
-			LatencyMS:       site7D.averageLatencyMS(),
-			Availability7D:  site7D.availability(),
-			Availability30D: site30D.availability(),
-			Attempts:        site7D.Attempts,
-			ChannelCount:    len(servedChannels),
-			ModelCount:      len(servedModels),
-			History:         publicStatusHistory(startDay, lastCompletedDay, siteDays),
-			Today:           publicStatusToday(today, now, siteHours),
+			Status:                 channelHealthStatus(site7D.availability()),
+			UpstreamStatus:         channelHealthStatus(site7D.availability()),
+			RequestStatus:          channelHealthStatus(requestSite7D.availability()),
+			LatencyMS:              site7D.averageLatencyMS(),
+			Availability7D:         site7D.availability(),
+			Availability30D:        site30D.availability(),
+			Attempts:               site7D.Attempts,
+			RequestAvailability7D:  requestSite7D.availability(),
+			RequestAvailability30D: requestSite30D.availability(),
+			RequestAttempts:        requestSite7D.Attempts,
+			RequestLatencyMS:       requestSite7D.averageLatencyMS(),
+			RequestHistory:         publicStatusHistory(startDay, lastCompletedDay, requestDays),
+			RequestToday:           publicStatusToday(today, now, requestHours),
+			ChannelCount:           len(servedChannels),
+			ModelCount:             len(servedModels),
+			History:                publicStatusHistory(startDay, lastCompletedDay, siteDays),
+			Today:                  publicStatusToday(today, now, siteHours),
 		},
 		Models: make([]publicStatusModel, 0, len(names)),
 	}
