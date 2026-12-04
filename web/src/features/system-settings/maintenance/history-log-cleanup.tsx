@@ -16,23 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { Trash2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateTimePicker } from '@/components/datetime-picker'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { Separator } from '@/components/ui/separator'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
@@ -73,21 +67,35 @@ function isActiveLogCleanupTask(task: LogCleanupTask | null) {
   return task?.status === 'pending' || task?.status === 'running'
 }
 
-/**
- * The history log module of the log maintenance page. It deletes the logs
- * created before a chosen time as a background task and shows its progress.
- */
 export function HistoryLogCleanup() {
   const { t } = useTranslation()
   const titleId = useId()
+  const recordsTitleId = useId()
+  const progressTitleId = useId()
   const [purgeDate, setPurgeDate] = useState<Date | undefined>(() =>
     getDateDaysAgo(30)
   )
-  const [isStartingLogCleanup, setIsStartingLogCleanup] = useState(false)
   const [logCleanupTask, setLogCleanupTask] = useState<LogCleanupTask | null>(
     null
   )
-  const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+  const [confirmation, setConfirmation] = useState<
+    Parameters<typeof startLogCleanupTask>[0] | null
+  >(null)
+  const startCleanup = useMutation({
+    mutationFn: async (params: Parameters<typeof startLogCleanupTask>[0]) => {
+      const res = await startLogCleanupTask(params)
+      if (!res.success || !res.data) {
+        throw createServerError(res, t('Failed to clean logs'))
+      }
+      return res.data
+    },
+    onSuccess: (task) => {
+      setLogCleanupTask(task)
+      setConfirmation(null)
+      toast.success(t('Log cleanup task started.'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to clean logs')),
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -96,7 +104,8 @@ export function HistoryLogCleanup() {
       try {
         const res = await getCurrentLogCleanupTask()
         if (!cancelled && res.success && res.data) {
-          setLogCleanupTask(res.data)
+          const currentTask = res.data
+          setLogCleanupTask((task) => task ?? currentTask)
         }
       } catch {
         /* ignore */
@@ -110,17 +119,14 @@ export function HistoryLogCleanup() {
     }
   }, [])
 
-  const purgeTimestamp = useMemo(() => {
-    if (!purgeDate) return null
-    return Math.floor(purgeDate.getTime() / 1000)
-  }, [purgeDate])
-
-  const formattedPurgeDate = useMemo(() => {
-    if (!purgeDate) return ''
-    return formatTimestampToDate(purgeDate.getTime(), 'milliseconds')
-  }, [purgeDate])
-
   const logCleanupActive = isActiveLogCleanupTask(logCleanupTask)
+  const cleanupBusy = startCleanup.isPending || logCleanupActive
+  const confirmingRequestHistory =
+    confirmation !== null && 'all_request_history' in confirmation
+  const formattedPurgeDate =
+    confirmation && 'target_timestamp' in confirmation
+      ? formatTimestampToDate(confirmation.target_timestamp)
+      : null
   const logCleanupState = logCleanupTask?.state
   const logCleanupProgress = Math.min(
     100,
@@ -142,13 +148,17 @@ export function HistoryLogCleanup() {
         setLogCleanupTask(res.data)
         if (!isActiveLogCleanupTask(res.data)) {
           if (res.data.status === 'succeeded') {
-            const count =
-              res.data.result?.deleted_count ?? res.data.state?.processed ?? 0
-            toast.success(
-              count > 0
-                ? t('{{count}} log entries removed.', { count })
-                : t('No log entries matched the selected time.')
-            )
+            if (res.data.payload?.request_history) {
+              toast.success(t('Request history cleanup completed.'))
+            } else {
+              const count =
+                res.data.result?.deleted_count ?? res.data.state?.processed ?? 0
+              toast.success(
+                count > 0
+                  ? t('{{count}} log entries removed.', { count })
+                  : t('No log entries matched the selected time.')
+              )
+            }
           } else if (res.data.status === 'failed') {
             handleServerError(res.data, t('Failed to clean logs'))
           }
@@ -165,92 +175,111 @@ export function HistoryLogCleanup() {
   }, [logCleanupActive, logCleanupTaskId, t])
 
   const handleRequestCleanLogs = () => {
-    if (!purgeTimestamp) {
+    const targetTimestamp = purgeDate && Math.floor(purgeDate.getTime() / 1000)
+    if (!targetTimestamp) {
       toast.error(t('Select a timestamp before clearing logs.'))
       return
     }
-
-    setShowConfirmDialog(true)
+    setConfirmation({ target_timestamp: targetTimestamp })
   }
 
-  const handleCleanLogs = async () => {
-    if (!purgeTimestamp) {
-      toast.error(t('Select a timestamp before clearing logs.'))
-      return
-    }
-
-    setIsStartingLogCleanup(true)
-    try {
-      const res = await startLogCleanupTask(purgeTimestamp)
-      if (!res.success) {
-        throw createServerError(res, t('Failed to clean logs'))
-      }
-      if (!res.data) {
-        throw new Error(t('Failed to clean logs'))
-      }
-      setLogCleanupTask(res.data)
-      setShowConfirmDialog(false)
-      toast.success(t('Log cleanup task started.'))
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : t('Failed to clean logs')
-      handleServerError(error, message)
-    } finally {
-      setIsStartingLogCleanup(false)
-    }
-  }
+  const confirmationWarning = confirmingRequestHistory
+    ? t(
+        'This permanently deletes captured request records, their bodies, and usage and error logs up to the time cleanup is started. It removes channel and request success history and usage-log lookups for that period. Other log types are kept.'
+      )
+    : t(
+        'This will permanently remove all log entries created before {{date}}.',
+        { date: formattedPurgeDate }
+      )
+  const confirmLabel = confirmingRequestHistory
+    ? t('Delete records')
+    : t('Delete logs')
 
   return (
-    <div
-      role='group'
-      aria-labelledby={titleId}
-      className='flex min-w-0 flex-col gap-4'
-    >
-      <div>
-        <h4 id={titleId} className='font-medium'>
-          {t('Clean history logs')}
-        </h4>
-        <p className='text-muted-foreground mt-1 text-xs'>
-          {t('Remove all log entries created before the selected timestamp.')}
-        </p>
-      </div>
-      <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
-      <div className='flex flex-wrap gap-3'>
-        {quickSelectOptions.map((option) => (
+    <>
+      <div
+        role='group'
+        aria-labelledby={titleId}
+        className='flex min-w-0 flex-col gap-4'
+      >
+        <div>
+          <h4 id={titleId} className='font-medium'>
+            {t('Clean history logs')}
+          </h4>
+          <p className='text-muted-foreground mt-1 text-xs'>
+            {t('Remove all log entries created before the selected timestamp.')}
+          </p>
+        </div>
+        <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
+        <div className='flex flex-wrap gap-3'>
+          {quickSelectOptions.map((option) => (
+            <Button
+              key={option.label}
+              type='button'
+              variant='outline'
+              onClick={() => setPurgeDate(option.getValue())}
+            >
+              {t(option.label)}
+            </Button>
+          ))}
           <Button
-            key={option.label}
             type='button'
-            variant='outline'
-            onClick={() => setPurgeDate(option.getValue())}
+            variant='destructive'
+            onClick={handleRequestCleanLogs}
+            disabled={cleanupBusy}
           >
-            {t(option.label)}
+            {cleanupBusy ? t('Cleaning...') : t('Clean logs')}
           </Button>
-        ))}
+        </div>
+      </div>
+
+      <Separator />
+
+      <div
+        role='group'
+        aria-labelledby={recordsTitleId}
+        className='flex min-w-0 flex-col gap-4'
+      >
+        <h4 id={recordsTitleId} className='font-medium'>
+          {t('Request record management')}
+        </h4>
         <Button
           type='button'
           variant='destructive'
-          onClick={handleRequestCleanLogs}
-          disabled={isStartingLogCleanup || logCleanupActive}
+          className='w-fit'
+          onClick={() => setConfirmation({ all_request_history: true })}
+          disabled={cleanupBusy}
         >
-          {isStartingLogCleanup || logCleanupActive
-            ? t('Cleaning...')
-            : t('Clean logs')}
+          <Trash2 aria-hidden='true' />
+          {t('Clear all request records')}
         </Button>
       </div>
       {logCleanupTask && (
         <div className='rounded-md border p-3'>
           <div className='mb-2 flex items-center justify-between gap-3 text-sm'>
-            <span className='font-medium'>{t('Log cleanup progress')}</span>
+            <span id={progressTitleId} className='font-medium'>
+              {t('Log cleanup progress')}
+            </span>
             <span className='text-muted-foreground tabular-nums'>
               {logCleanupProgress}%
             </span>
           </div>
-          <Progress value={logCleanupProgress} />
+          <Progress
+            value={logCleanupProgress}
+            aria-labelledby={progressTitleId}
+          />
           <div className='text-muted-foreground mt-2 text-xs'>
             {t('{{processed}} of {{total}} log entries processed.', {
               processed: logCleanupProcessed,
               total: logCleanupTotal,
             })}
+            {logCleanupTask.payload?.request_history && (
+              <p className='mt-1'>
+                {t(
+                  'Usage and error log entries are counted after captured records and bodies are deleted.'
+                )}
+              </p>
+            )}
           </div>
           {logCleanupTask.status === 'failed' && logCleanupTask.error && (
             <div className='text-destructive mt-2 text-xs'>
@@ -260,36 +289,25 @@ export function HistoryLogCleanup() {
         </div>
       )}
 
-      <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Confirm log cleanup')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {formattedPurgeDate
-                ? t(
-                    'This will permanently remove all log entries created before {{date}}.',
-                    { date: formattedPurgeDate }
-                  )
-                : t(
-                    'This will permanently remove log entries before the selected timestamp.'
-                  )}{' '}
-              {t('This action cannot be undone.')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isStartingLogCleanup}>
-              {t('Cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant='destructive'
-              onClick={handleCleanLogs}
-              disabled={isStartingLogCleanup}
-            >
-              {isStartingLogCleanup ? t('Cleaning...') : t('Delete logs')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+      <ConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open && !startCleanup.isPending) setConfirmation(null)
+        }}
+        title={
+          confirmingRequestHistory
+            ? t('Clear all request records')
+            : t('Confirm log cleanup')
+        }
+        desc={`${confirmationWarning} ${t('This action cannot be undone.')}`}
+        confirmText={startCleanup.isPending ? t('Cleaning...') : confirmLabel}
+        destructive
+        disabled={logCleanupActive}
+        isLoading={startCleanup.isPending}
+        handleConfirm={() => {
+          if (confirmation && !cleanupBusy) startCleanup.mutate(confirmation)
+        }}
+      />
+    </>
   )
 }

@@ -52,6 +52,9 @@ function Fixture() {
             'log_setting.request_cache_enabled': false,
             'log_setting.request_capture_max_body_kb': 256,
             'log_setting.request_capture_retention_days': 30,
+            'log_setting.request_capture_auto_cleanup_enabled': false,
+            'log_setting.request_capture_full_retention_days': 30,
+            'log_setting.request_capture_full_cleanup_enabled': false,
             'system_task_setting.retention_days': 30,
           }}
         />
@@ -94,6 +97,7 @@ test('the page shows the log modules in order, each with its own controls', asyn
     screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
   ).toEqual([
     'Log recording',
+    'Request retention',
     'Log search and export',
     'System task records',
     'Clean history logs',
@@ -165,11 +169,137 @@ test('confirming a history cleanup starts the task and shows its progress in tha
     )
   )
   expect(
-    await within(cleanup).findByText('10 of 40 log entries processed.')
+    await screen.findByText('10 of 40 log entries processed.')
   ).toBeVisible()
   expect(
     within(cleanup).getByRole('button', { name: 'Cleaning...' })
   ).toBeDisabled()
+})
+
+test('clear all request records requires confirmation and starts the shared cleanup task', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        task_id: 'systask_2',
+        status: 'running',
+        payload: { request_history: true },
+        state: { total: 20, processed: 5, progress: 25, remaining: 15 },
+      },
+    },
+  })
+  await renderSettings()
+  const clear = screen.getByRole('button', {
+    name: 'Clear all request records',
+  })
+  await user.click(clear)
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Clear all request records',
+  })
+  expect(dialog).toHaveAccessibleDescription(
+    /channel and request success history and usage-log lookups/
+  )
+  expect(api.post).not.toHaveBeenCalled()
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(api.post).not.toHaveBeenCalled()
+
+  await user.click(clear)
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Delete records',
+    })
+  )
+
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(
+      '/api/system-task/log-cleanup',
+      null,
+      { params: { all_request_history: true } }
+    )
+  )
+  expect(
+    await screen.findByRole('progressbar', { name: 'Log cleanup progress' })
+  ).toHaveAttribute('aria-valuenow', '25')
+  expect(screen.getByText('5 of 20 log entries processed.')).toBeVisible()
+  expect(
+    screen.getByText(
+      'Usage and error log entries are counted after captured records and bodies are deleted.'
+    )
+  ).toBeVisible()
+  expect(clear).toBeDisabled()
+  expect(
+    within(screen.getByRole('group', { name: 'Clean history logs' })).getByRole(
+      'button',
+      { name: 'Cleaning...' }
+    )
+  ).toBeDisabled()
+})
+
+test.each([
+  {
+    cleanup: 'Automatically clean request bodies',
+    retention: 'Request body retention (days)',
+    enableKey: 'log_setting.request_capture_auto_cleanup_enabled',
+    daysKey: 'log_setting.request_capture_retention_days',
+  },
+  {
+    cleanup: 'Automatically clean full request history',
+    retention: 'Full request history retention (days)',
+    enableKey: 'log_setting.request_capture_full_cleanup_enabled',
+    daysKey: 'log_setting.request_capture_full_retention_days',
+  },
+])(
+  'enabling $cleanup saves only its days first, then its switch',
+  async ({ cleanup, retention, enableKey, daysKey }) => {
+    const user = userEvent.setup()
+    await renderSettings()
+    const enabled = screen.getByRole('switch', { name: cleanup })
+    const days = screen.getByRole('spinbutton', { name: retention })
+    expect(enabled).not.toBeChecked()
+    expect(days).toHaveValue(30)
+
+    fireEvent.change(days, { target: { value: '12' } })
+    await user.click(enabled)
+    await user.click(screen.getByRole('button', { name: 'Save log settings' }))
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect(api.put).toHaveBeenNthCalledWith(1, '/api/option/', {
+      key: daysKey,
+      value: 12,
+    })
+    expect(api.put).toHaveBeenNthCalledWith(2, '/api/option/', {
+      key: enableKey,
+      value: true,
+    })
+  }
+)
+
+test('a rejected retention change leaves full history cleanup disabled', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.put).mockResolvedValueOnce({
+    data: { success: false, message: 'Could not save retention' },
+  })
+  await renderSettings()
+  const days = screen.getByRole('spinbutton', {
+    name: 'Full request history retention (days)',
+  })
+  const enabled = screen.getByRole('switch', {
+    name: 'Automatically clean full request history',
+  })
+  fireEvent.change(days, { target: { value: '12' } })
+  await user.click(enabled)
+  await user.click(screen.getByRole('button', { name: 'Save log settings' }))
+
+  await waitFor(() => {
+    expect(api.put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+      key: 'log_setting.request_capture_full_retention_days',
+      value: 12,
+    })
+    expect(
+      screen.getByRole('button', { name: 'Save log settings' })
+    ).toBeEnabled()
+  })
 })
 
 test('saving sends only the log export settings that changed', async () => {

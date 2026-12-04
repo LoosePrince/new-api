@@ -13,6 +13,10 @@ import (
 
 func CreateLogCleanupSystemTask(c *gin.Context) {
 	targetTimestamp, _ := strconv.ParseInt(c.Query("target_timestamp"), 10, 64)
+	clearAllRequestHistory := c.Query("all_request_history") == "true"
+	if clearAllRequestHistory {
+		targetTimestamp = common.GetTimestamp() + 1
+	}
 	if targetTimestamp == 0 {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -21,7 +25,7 @@ func CreateLogCleanupSystemTask(c *gin.Context) {
 		return
 	}
 
-	task, err := service.StartLogCleanupTask(targetTimestamp)
+	task, err := service.StartLogCleanupTask(targetTimestamp, clearAllRequestHistory)
 	if err != nil {
 		common.ApiError(c, err)
 		return

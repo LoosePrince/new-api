@@ -124,6 +124,14 @@ const OPERATIONS_SECTIONS = [
             settings['log_setting.request_capture_max_body_kb'] ?? 256,
           'log_setting.request_capture_retention_days':
             settings['log_setting.request_capture_retention_days'] ?? 30,
+          'log_setting.request_capture_auto_cleanup_enabled':
+            settings['log_setting.request_capture_auto_cleanup_enabled'] ??
+            false,
+          'log_setting.request_capture_full_retention_days':
+            settings['log_setting.request_capture_full_retention_days'] ?? 30,
+          'log_setting.request_capture_full_cleanup_enabled':
+            settings['log_setting.request_capture_full_cleanup_enabled'] ??
+            false,
           'system_task_setting.retention_days':
             settings['system_task_setting.retention_days'] ?? 30,
         }}

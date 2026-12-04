@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 )
@@ -73,23 +74,68 @@ func registeredSystemTaskHandlers() []SystemTaskHandler {
 	return handlers
 }
 
-// logCleanupHandler wraps the existing on-demand log cleanup task as a
-// registered (non-scheduled) handler. It is created via StartLogCleanupTask.
 type logCleanupHandler struct{}
 
 func (logCleanupHandler) Type() string { return model.SystemTaskTypeLogCleanup }
+
+func (logCleanupHandler) Enabled() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return operation_setting.GetLogSetting().RequestCaptureFullCleanupEnabled
+}
+
+func (logCleanupHandler) Interval() time.Duration { return time.Hour }
+
+func (logCleanupHandler) NewPayload() any {
+	return LogCleanupPayload{BatchSize: logCleanupBatchSize, RequestHistory: true, Automatic: true}
+}
 
 func (logCleanupHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	runLogCleanupTask(ctx, task, runnerID)
 }
 
+type requestCaptureBodyCleanupHandler struct{}
+
+func (requestCaptureBodyCleanupHandler) Type() string {
+	return model.SystemTaskTypeRequestCaptureBodyCleanup
+}
+
+func (requestCaptureBodyCleanupHandler) Enabled() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return operation_setting.GetLogSetting().RequestCaptureAutoCleanupEnabled
+}
+
+func (requestCaptureBodyCleanupHandler) Interval() time.Duration { return time.Hour }
+func (requestCaptureBodyCleanupHandler) NewPayload() any         { return nil }
+
+func (requestCaptureBodyCleanupHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	common.OptionMapRWMutex.RLock()
+	settings := operation_setting.GetLogSetting()
+	enabled, days := settings.RequestCaptureAutoCleanupEnabled, settings.RequestCaptureRetentionDays
+	common.OptionMapRWMutex.RUnlock()
+	if enabled && days >= 1 && days <= 3650 {
+		cutoff := common.GetTimestamp() - int64(days)*86400
+		if err := model.DeleteOldRequestCaptureBodies(ctx, cutoff); err != nil {
+			failSystemTask(task, runnerID, err)
+			return
+		}
+	}
+	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, ""); err != nil {
+		logSystemTaskLockError(ctx, task, err)
+	}
+}
+
 func init() {
 	RegisterSystemTaskHandler(logCleanupHandler{})
+	RegisterSystemTaskHandler(requestCaptureBodyCleanupHandler{})
 }
 
 type LogCleanupPayload struct {
 	TargetTimestamp int64 `json:"target_timestamp"`
 	BatchSize       int   `json:"batch_size"`
+	RequestHistory  bool  `json:"request_history,omitempty"`
+	Automatic       bool  `json:"automatic,omitempty"`
 }
 
 type LogCleanupState struct {
@@ -166,33 +212,26 @@ func StartSystemTaskRunner() {
 	})
 }
 
-func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
+func StartLogCleanupTask(targetTimestamp int64, requestHistory bool) (*model.SystemTask, error) {
 	if targetTimestamp <= 0 {
 		return nil, errors.New("target timestamp is required")
 	}
 
-	activeTask, err := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
-	if err != nil {
-		return nil, err
-	}
-	if activeTask != nil {
-		return activeTask, nil
-	}
-
-	payload := LogCleanupPayload{
+	task, created, err := EnqueueSystemTask(model.SystemTaskTypeLogCleanup, LogCleanupPayload{
 		TargetTimestamp: targetTimestamp,
 		BatchSize:       logCleanupBatchSize,
+		RequestHistory:  requestHistory,
+	})
+	if err != nil || created {
+		return task, err
 	}
-	state := LogCleanupState{}
-	task, err := model.CreateSystemTask(model.SystemTaskTypeLogCleanup, payload, state)
-	if err != nil {
-		activeTask, activeErr := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
-		if activeErr == nil && activeTask != nil {
-			return activeTask, nil
-		}
+	var active LogCleanupPayload
+	if err := task.DecodePayload(&active); err != nil {
 		return nil, err
 	}
-	notifySystemTaskRunner()
+	if active.Automatic || active.RequestHistory != requestHistory || (requestHistory && active.TargetTimestamp < targetTimestamp) {
+		return nil, common.NewMessage("A different log cleanup is already running.")
+	}
 	return task, nil
 }
 
@@ -342,9 +381,33 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 		failSystemTask(task, runnerID, err)
 		return
 	}
+	if payload.Automatic {
+		common.OptionMapRWMutex.RLock()
+		settings := operation_setting.GetLogSetting()
+		enabled, days := settings.RequestCaptureFullCleanupEnabled, settings.RequestCaptureFullRetentionDays
+		common.OptionMapRWMutex.RUnlock()
+		if !enabled || days < 1 || days > 3650 {
+			if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, LogCleanupResult{}, ""); err != nil {
+				logSystemTaskLockError(ctx, task, err)
+			}
+			return
+		}
+		payload.TargetTimestamp = common.GetTimestamp() - int64(days)*86400
+	}
 	if payload.TargetTimestamp <= 0 {
 		failSystemTask(task, runnerID, errors.New("target timestamp is required"))
 		return
+	}
+
+	countOldLogs := model.CountOldLog
+	deleteLogBatch := model.DeleteOldLogBatch
+	if payload.RequestHistory {
+		if _, err := model.DeleteOldRequestCaptures(ctx, payload.TargetTimestamp); err != nil {
+			failSystemTask(task, runnerID, err)
+			return
+		}
+		countOldLogs = model.CountOldRequestHistoryLogs
+		deleteLogBatch = model.DeleteOldRequestHistoryLogBatch
 	}
 	if payload.BatchSize <= 0 {
 		payload.BatchSize = logCleanupBatchSize
@@ -357,7 +420,7 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 	}
 
 	for {
-		remaining, err := model.CountOldLog(ctx, payload.TargetTimestamp)
+		remaining, err := countOldLogs(ctx, payload.TargetTimestamp)
 		if err != nil {
 			failSystemTask(task, runnerID, err)
 			return
@@ -377,7 +440,7 @@ func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID str
 		// rows cannot be removed and we fail instead of busy-looping.
 		progressed := false
 		for state.Remaining > 0 {
-			rowsAffected, err := model.DeleteOldLogBatch(ctx, payload.TargetTimestamp, payload.BatchSize)
+			rowsAffected, err := deleteLogBatch(ctx, payload.TargetTimestamp, payload.BatchSize)
 			if err != nil {
 				failSystemTask(task, runnerID, err)
 				return

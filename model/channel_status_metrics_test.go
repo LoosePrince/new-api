@@ -50,6 +50,59 @@ func openChannelStatusLogDB(t *testing.T, dialect string) *gorm.DB {
 	return db
 }
 
+func TestRequestHistoryLogCleanupKeepsRecentAndUnrelatedLogs(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres", "clickhouse"} {
+		t.Run(dialect, func(t *testing.T) {
+			var db *gorm.DB
+			if dialect == "clickhouse" {
+				var err error
+				db, err = gorm.Open(isolatedClickHouseTestDriver(t), &gorm.Config{})
+				require.NoError(t, err)
+				sqlDB, err := db.DB()
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+				require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+			} else {
+				db = openChannelStatusLogDB(t, dialect)
+			}
+			previousDB, previousType := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			t.Cleanup(func() {
+				LOG_DB = previousDB
+				common.SetLogDatabaseType(previousType)
+			})
+			logs := []Log{
+				{Id: 1, RequestId: "old-consume", Type: LogTypeConsume, CreatedAt: 10},
+				{Id: 2, RequestId: "old-error", Type: LogTypeError, CreatedAt: 11},
+				{Id: 3, RequestId: "recent-consume", Type: LogTypeConsume, CreatedAt: 20},
+				{Id: 4, RequestId: "old-management", Type: LogTypeManage, CreatedAt: 10},
+			}
+			require.NoError(t, db.Create(&logs).Error)
+
+			ctx := t.Context()
+			remaining, err := CountOldRequestHistoryLogs(ctx, 20)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, remaining)
+			expectedDeletedPerBatch := []int64{1, 1}
+			if dialect == "clickhouse" {
+				expectedDeletedPerBatch = []int64{2}
+			}
+			for _, expectedDeleted := range expectedDeletedPerBatch {
+				deleted, err := DeleteOldRequestHistoryLogBatch(ctx, 20, 1)
+				require.NoError(t, err)
+				assert.Equal(t, expectedDeleted, deleted)
+			}
+			remaining, err = CountOldRequestHistoryLogs(ctx, 20)
+			require.NoError(t, err)
+			assert.Zero(t, remaining)
+			var requestIDs []string
+			require.NoError(t, db.Model(&Log{}).Pluck("request_id", &requestIDs).Error)
+			assert.ElementsMatch(t, []string{"recent-consume", "old-management"}, requestIDs)
+		})
+	}
+}
+
 func TestGetRequestStatusMetricsCountsFinalLoggedOutcomes(t *testing.T) {
 	const day = int64(86400)
 	const today = 24000 * day

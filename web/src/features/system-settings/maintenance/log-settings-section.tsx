@@ -46,7 +46,6 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { HistoryLogCleanup } from './history-log-cleanup'
-import { RequestCaptureManagement } from './request-capture-management'
 import { ServerLogFiles } from './server-log-files'
 
 const logSettingsSchema = z.object({
@@ -62,6 +61,9 @@ const logSettingsSchema = z.object({
     request_cache_enabled: z.boolean(),
     request_capture_max_body_kb: z.number().int().min(1),
     request_capture_retention_days: z.number().int().min(1),
+    request_capture_auto_cleanup_enabled: z.boolean(),
+    request_capture_full_retention_days: z.number().int().min(1),
+    request_capture_full_cleanup_enabled: z.boolean(),
   }),
   system_task_setting: z.object({
     retention_days: z.number().int().min(1),
@@ -83,6 +85,9 @@ type LogSettingsSectionProps = {
     'log_setting.request_cache_enabled': boolean
     'log_setting.request_capture_max_body_kb': number
     'log_setting.request_capture_retention_days': number
+    'log_setting.request_capture_auto_cleanup_enabled': boolean
+    'log_setting.request_capture_full_retention_days': number
+    'log_setting.request_capture_full_cleanup_enabled': boolean
     'system_task_setting.retention_days': number
   }
 }
@@ -91,6 +96,7 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const recordingTitleId = useId()
+  const retentionTitleId = useId()
   const searchTitleId = useId()
   const taskHistoryTitleId = useId()
   const formDefaults = useMemo<LogSettingsFormValues>(
@@ -115,6 +121,18 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
           props.defaultValues['log_setting.request_capture_max_body_kb'],
         request_capture_retention_days:
           props.defaultValues['log_setting.request_capture_retention_days'],
+        request_capture_auto_cleanup_enabled:
+          props.defaultValues[
+            'log_setting.request_capture_auto_cleanup_enabled'
+          ],
+        request_capture_full_retention_days:
+          props.defaultValues[
+            'log_setting.request_capture_full_retention_days'
+          ],
+        request_capture_full_cleanup_enabled:
+          props.defaultValues[
+            'log_setting.request_capture_full_cleanup_enabled'
+          ],
       },
       system_task_setting: {
         retention_days:
@@ -133,7 +151,19 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
   }, [formDefaults, form])
 
   const onSubmit = async (values: LogSettingsFormValues) => {
+    const cleanupSwitches = [
+      [
+        'log_setting.request_capture_auto_cleanup_enabled',
+        values.log_setting.request_capture_auto_cleanup_enabled,
+      ],
+      [
+        'log_setting.request_capture_full_cleanup_enabled',
+        values.log_setting.request_capture_full_cleanup_enabled,
+      ],
+    ] as const
+    // Turn cleanup off before changing its cutoff, and turn it on only after saving days.
     const changes = [
+      ...cleanupSwitches.filter(([, enabled]) => !enabled),
       ['LogConsumeEnabled', values.LogConsumeEnabled],
       [
         'log_setting.user_export_enabled',
@@ -157,7 +187,10 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
         'log_setting.request_capture_response',
         values.log_setting.request_capture_response,
       ],
-      ['log_setting.request_cache_enabled', values.log_setting.request_cache_enabled],
+      [
+        'log_setting.request_cache_enabled',
+        values.log_setting.request_cache_enabled,
+      ],
       [
         'log_setting.request_capture_max_body_kb',
         values.log_setting.request_capture_max_body_kb,
@@ -167,13 +200,22 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
         values.log_setting.request_capture_retention_days,
       ],
       [
+        'log_setting.request_capture_full_retention_days',
+        values.log_setting.request_capture_full_retention_days,
+      ],
+      [
         'system_task_setting.retention_days',
         values.system_task_setting.retention_days,
       ],
+      ...cleanupSwitches.filter(([, enabled]) => enabled),
     ] as const
-    for (const [key, value] of changes) {
-      if (value === props.defaultValues[key]) continue
-      await updateOption.mutateAsync({ key, value })
+    try {
+      for (const [key, value] of changes) {
+        if (value === props.defaultValues[key]) continue
+        await updateOption.mutateAsync({ key, value })
+      }
+    } catch {
+      // The mutation reports the failure. Leave later settings unsaved.
     }
   }
 
@@ -183,7 +225,7 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={form.formState.isSubmitting}
             saveLabel='Save log settings'
           />
           <div
@@ -332,27 +374,83 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                   </FormItem>
                 )}
               />
-              <FormField
-                control={form.control}
-                name='log_setting.request_capture_retention_days'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Request capture retention (days)')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
             </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div
+            role='group'
+            aria-labelledby={retentionTitleId}
+            className='flex min-w-0 flex-col gap-4'
+          >
+            <h4 id={retentionTitleId} className='font-medium'>
+              {t('Request retention')}
+            </h4>
+            {(
+              [
+                {
+                  switchName:
+                    'log_setting.request_capture_auto_cleanup_enabled',
+                  switchLabel: t('Automatically clean request bodies'),
+                  daysName: 'log_setting.request_capture_retention_days',
+                  daysLabel: t('Request body retention (days)'),
+                  description: t(
+                    'Delete stored request and response bodies after the retention period. Capture metadata and usage logs are kept. Expired captures can no longer serve cached responses.'
+                  ),
+                },
+                {
+                  switchName:
+                    'log_setting.request_capture_full_cleanup_enabled',
+                  switchLabel: t('Automatically clean full request history'),
+                  daysName: 'log_setting.request_capture_full_retention_days',
+                  daysLabel: t('Full request history retention (days)'),
+                  description: t(
+                    'Delete captured records, their bodies, and usage and error logs older than the retention period. This removes channel and request success history and usage-log lookups for that period. Other log types are kept.'
+                  ),
+                },
+              ] as const
+            ).map((cleanup) => (
+              <SettingsFormGrid key={cleanup.switchName}>
+                <FormField
+                  control={form.control}
+                  name={cleanup.switchName}
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{cleanup.switchLabel}</FormLabel>
+                        <FormDescription>{cleanup.description}</FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </SettingsSwitchItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name={cleanup.daysName}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{cleanup.daysLabel}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={1}
+                          step={1}
+                          {...safeNumberFieldProps(field)}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SettingsFormGrid>
+            ))}
           </div>
 
           <Separator />
@@ -458,10 +556,6 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
       <Separator />
 
       <HistoryLogCleanup />
-
-      <Separator />
-
-      <RequestCaptureManagement />
 
       <Separator />
 

@@ -66,13 +66,13 @@ export async function confirmPaymentCompliance() {
   return res.data
 }
 
-export async function startLogCleanupTask(targetTimestamp: number) {
+export async function startLogCleanupTask(
+  params: { target_timestamp: number } | { all_request_history: true }
+) {
   const res = await api.post<SystemTaskResponse<LogCleanupTask>>(
     '/api/system-task/log-cleanup',
     null,
-    {
-      params: { target_timestamp: targetTimestamp },
-    }
+    { params }
   )
   return res.data
 }

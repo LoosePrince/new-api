@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,82 @@ func TestSystemTaskSchedulerCreatesWhenDueAndDedups(t *testing.T) {
 
 	runSystemTaskScheduler()
 	require.Equal(t, int64(2), countSystemTasks(t, handler.taskType))
+}
+
+func TestRequestCleanupPoliciesRemoveOnlyTheirConfiguredData(t *testing.T) {
+	truncate(t)
+	withSystemTaskRegistry(t, logCleanupHandler{}, requestCaptureBodyCleanupHandler{})
+	db := model.LOG_DB
+	require.NoError(t, db.AutoMigrate(&model.RequestCapture{}, &model.RequestCaptureBody{}))
+	t.Cleanup(func() {
+		assert.NoError(t, db.Migrator().DropTable(&model.RequestCapture{}, &model.RequestCaptureBody{}))
+	})
+
+	settings := operation_setting.GetLogSetting()
+	previous := *settings
+	t.Cleanup(func() { *settings = previous })
+	settings.RequestCaptureEnabled = false
+	settings.RequestCaptureAutoCleanupEnabled = true
+	settings.RequestCaptureRetentionDays = 7
+	settings.RequestCaptureFullCleanupEnabled = false
+	settings.RequestCaptureFullRetentionDays = 30
+
+	const day = int64(86400)
+	now := common.GetTimestamp()
+	captures := []model.RequestCapture{
+		{RequestId: "old", CreatedAt: now - 40*day, RequestBody: "old payload"},
+		{RequestId: "middle", CreatedAt: now - 14*day, RequestBody: "middle payload"},
+		{RequestId: "recent", CreatedAt: now - day, RequestBody: "recent payload"},
+	}
+	for i := range captures {
+		require.NoError(t, db.Create(&captures[i]).Error)
+		require.NoError(t, db.Create(&model.Log{
+			RequestId: captures[i].RequestId, CreatedAt: captures[i].CreatedAt,
+			Type: model.LogTypeConsume, ChannelId: 1,
+		}).Error)
+	}
+	require.NoError(t, db.Create(&model.Log{CreatedAt: now - 40*day, Type: model.LogTypeManage}).Error)
+
+	runTask := func(handler SystemTaskHandler) {
+		t.Helper()
+		queued, err := model.GetActiveSystemTask(handler.Type())
+		require.NoError(t, err)
+		require.NotNil(t, queued)
+		claimed, ok, err := model.ClaimSystemTask(queued.ID, handler.Type(), "test-runner", now+60)
+		require.NoError(t, err)
+		require.True(t, ok)
+		handler.Run(context.Background(), claimed, "test-runner")
+		finished, err := model.GetLatestSystemTask(handler.Type())
+		require.NoError(t, err)
+		require.Equal(t, model.SystemTaskStatusSucceeded, finished.Status, finished.Error)
+	}
+	countLogs := func() int64 {
+		t.Helper()
+		var count int64
+		require.NoError(t, db.Model(&model.Log{}).Count(&count).Error)
+		return count
+	}
+
+	runSystemTaskScheduler()
+	assert.Zero(t, countSystemTasks(t, model.SystemTaskTypeLogCleanup))
+	runTask(requestCaptureBodyCleanupHandler{})
+	old, err := model.GetRequestCapture(captures[0].Id)
+	require.NoError(t, err)
+	assert.Empty(t, old.RequestBody)
+	assert.EqualValues(t, 4, countLogs())
+
+	settings.RequestCaptureAutoCleanupEnabled = false
+	settings.RequestCaptureFullCleanupEnabled = true
+	runSystemTaskScheduler()
+	runTask(logCleanupHandler{})
+	_, err = model.GetRequestCapture(captures[0].Id)
+	require.Error(t, err)
+	var ids []string
+	require.NoError(t, db.Model(&model.RequestCapture{}).Order("id").Pluck("request_id", &ids).Error)
+	assert.Equal(t, []string{"middle", "recent"}, ids)
+	require.NoError(t, db.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Order("id").Pluck("request_id", &ids).Error)
+	assert.Equal(t, []string{"middle", "recent"}, ids)
+	assert.EqualValues(t, 3, countLogs())
 }
 
 func TestSystemTaskSchedulerSkipsDisabled(t *testing.T) {

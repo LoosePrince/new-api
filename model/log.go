@@ -1237,15 +1237,37 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	return token
 }
 
-func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
-	var total int64
-	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
-		return 0, err
+func oldLogQuery(ctx context.Context, targetTimestamp int64, requestHistory bool) *gorm.DB {
+	query := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp)
+	if requestHistory {
+		query = query.Where("type IN ?", []int{LogTypeConsume, LogTypeError})
 	}
-	return total, nil
+	return query
+}
+
+func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
+	return countOldLog(ctx, targetTimestamp, false)
+}
+
+func CountOldRequestHistoryLogs(ctx context.Context, targetTimestamp int64) (int64, error) {
+	return countOldLog(ctx, targetTimestamp, true)
+}
+
+func countOldLog(ctx context.Context, targetTimestamp int64, requestHistory bool) (int64, error) {
+	var total int64
+	err := oldLogQuery(ctx, targetTimestamp, requestHistory).Count(&total).Error
+	return total, err
 }
 
 func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
+	return deleteOldLogBatch(ctx, targetTimestamp, limit, false)
+}
+
+func DeleteOldRequestHistoryLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
+	return deleteOldLogBatch(ctx, targetTimestamp, limit, true)
+}
+
+func deleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int, requestHistory bool) (int64, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -1258,23 +1280,29 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 		// per-batch mutations would be pathologically slow. Remove all matching
 		// rows in a single synchronous mutation regardless of limit; the reported
 		// count lets the caller's progress loop complete in one pass.
-		total, err := CountOldLog(ctx, targetTimestamp)
-		if err != nil {
+		total, err := countOldLog(ctx, targetTimestamp, requestHistory)
+		if err != nil || total == 0 {
 			return 0, err
 		}
-		if total == 0 {
-			return 0, nil
+		statement := "ALTER TABLE logs DELETE WHERE created_at < ?"
+		args := []any{targetTimestamp}
+		if requestHistory {
+			statement += " AND type IN ?"
+			args = append(args, []int{LogTypeConsume, LogTypeError})
 		}
-		if err := LOG_DB.WithContext(ctx).Exec(
-			"ALTER TABLE logs DELETE WHERE created_at < ? SETTINGS mutations_sync = 1",
-			targetTimestamp,
-		).Error; err != nil {
+		if err := LOG_DB.WithContext(ctx).Exec(statement+" SETTINGS mutations_sync = 1", args...).Error; err != nil {
 			return 0, err
 		}
 		return total, nil
 	}
 
-	result := LOG_DB.WithContext(ctx).Where("created_at < ?", targetTimestamp).Limit(limit).Delete(&Log{})
+	// DELETE LIMIT is not portable. Select IDs first and reapply the cutoff
+	// and scope when deleting, including when another worker already ran.
+	var ids []int
+	if err := oldLogQuery(ctx, targetTimestamp, requestHistory).Order("created_at, id").Limit(min(limit, 500)).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	result := oldLogQuery(ctx, targetTimestamp, requestHistory).Where("id IN ?", ids).Delete(&Log{})
 	if nil != result.Error {
 		return 0, result.Error
 	}

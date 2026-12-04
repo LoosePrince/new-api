@@ -20,6 +20,9 @@ func TestValidateOptionValueRequestCaptureSettings(t *testing.T) {
 	require.NoError(t, validateOptionValue("log_setting.request_capture_enabled", "true"))
 	require.NoError(t, validateOptionValue("log_setting.request_capture_max_body_kb", "256"))
 	require.NoError(t, validateOptionValue("log_setting.request_capture_retention_days", "30"))
+	require.NoError(t, validateOptionValue("log_setting.request_capture_auto_cleanup_enabled", "true"))
+	require.NoError(t, validateOptionValue("log_setting.request_capture_full_cleanup_enabled", "false"))
+	require.NoError(t, validateOptionValue("log_setting.request_capture_full_retention_days", "90"))
 
 	for _, testCase := range []struct {
 		key   string
@@ -30,6 +33,8 @@ func TestValidateOptionValueRequestCaptureSettings(t *testing.T) {
 		{key: "log_setting.request_capture_max_body_kb", value: "10241"},
 		{key: "log_setting.request_capture_retention_days", value: "0"},
 		{key: "log_setting.request_capture_retention_days", value: "3651"},
+		{key: "log_setting.request_capture_full_retention_days", value: "3651"},
+		{key: "log_setting.request_capture_full_cleanup_enabled", value: "maybe"},
 	} {
 		t.Run(testCase.key+"/"+testCase.value, func(t *testing.T) {
 			assert.Error(t, validateOptionValue(testCase.key, testCase.value))
