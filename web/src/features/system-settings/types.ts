@@ -219,6 +219,9 @@ export type ContentSettings = {
   DataExportEnabled: boolean
   DataExportDefaultTime: string
   DataExportInterval: number
+  PublicUsageOverviewEnabled: boolean
+  PublicChannelContributionEnabled: boolean
+  PublicChannelContributionEmail: string
   PublicStatsEnabled: boolean
   PublicChannelStatusEnabled: boolean
   PublicChannelStatusHomeMode:

@@ -53,6 +53,17 @@ export interface PublicRuntimeStatsResponse {
   data?: PublicRuntimeStats
 }
 
+export type PublicUsagePoint = {
+  date: string
+  cumulative_tokens: number
+  success_rate: number | null
+}
+
+export type PublicUsageTrend = {
+  enabled: boolean
+  points?: PublicUsagePoint[]
+}
+
 export interface PublicChatStreamChunk {
   content?: string
   model?: string

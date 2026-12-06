@@ -24,6 +24,18 @@ import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useNotificationStore } from '@/stores/notification-store'
 
+export type NotificationTab = 'notice' | 'announcements'
+
+export type NotificationAnnouncement = {
+  id?: number | string
+  type?: string
+  content?: string
+  extra?: string
+  publishDate?: string
+  title?: string
+  link?: string
+}
+
 function hashString(input: string): string {
   let hash = 0
   if (!input) return '0'
@@ -41,7 +53,7 @@ function hashString(input: string): string {
  * Generate a unique key for an announcement
  * Prefer backend id, fall back to a content hash so edits register
  */
-function getAnnouncementKey(item: Record<string, unknown>): string {
+export function getAnnouncementKey(item: NotificationAnnouncement): string {
   if (!item) return ''
 
   if (item.id !== undefined && item.id !== null) {
@@ -49,12 +61,12 @@ function getAnnouncementKey(item: Record<string, unknown>): string {
   }
 
   const fingerprint = JSON.stringify({
-    publishDate: (item?.publishDate as string) || '',
-    content: ((item?.content as string) || '').trim(),
-    extra: ((item?.extra as string) || '').trim(),
-    type: (item?.type as string) || '',
-    title: ((item?.title as string) || '').trim(),
-    link: ((item?.link as string) || '').trim(),
+    publishDate: item.publishDate || '',
+    content: (item.content || '').trim(),
+    extra: (item.extra || '').trim(),
+    type: item.type || '',
+    title: (item.title || '').trim(),
+    link: (item.link || '').trim(),
   })
   return `hash:${hashString(fingerprint)}`
 }
@@ -65,9 +77,9 @@ function getAnnouncementKey(item: Record<string, unknown>): string {
  */
 export function useNotifications() {
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
-    'notice'
-  )
+  const [activeTab, setActiveTab] = useState<NotificationTab>('notice')
+  const [selectedAnnouncementKey, setSelectedAnnouncementKey] =
+    useState<string>()
 
   // Fetch Notice from API
   const {
@@ -83,9 +95,9 @@ export function useNotifications() {
   // Fetch Announcements from status
   const { status, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
-  const announcements = useMemo<Record<string, unknown>[]>(() => {
+  const announcements = useMemo<NotificationAnnouncement[]>(() => {
     if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[]).slice(
+    return ((status?.announcements || []) as NotificationAnnouncement[]).slice(
       0,
       20
     )
@@ -96,7 +108,7 @@ export function useNotifications() {
     lastReadNotice,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
+    readAnnouncementKeys,
   } = useNotificationStore()
 
   // Extract notice content
@@ -110,9 +122,9 @@ export function useNotifications() {
       noticeContent && noticeContent !== lastReadNotice ? 1 : 0
 
     const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
+      (item: NotificationAnnouncement) => {
         const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
+        return !readAnnouncementKeys.includes(key)
       }
     ).length
 
@@ -121,11 +133,11 @@ export function useNotifications() {
       announcements: announcementsUnread,
       total: noticeUnread + announcementsUnread,
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  }, [noticeContent, lastReadNotice, announcements, readAnnouncementKeys])
 
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
-      const allKeys = announcements.map((item: Record<string, unknown>) =>
+      const allKeys = announcements.map((item: NotificationAnnouncement) =>
         getAnnouncementKey(item)
       )
       markAnnouncementsRead(allKeys)
@@ -133,7 +145,10 @@ export function useNotifications() {
   }
 
   // Handle popover open
-  const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
+  const handleOpenPopover = (
+    tab?: NotificationTab,
+    announcementKey?: string
+  ) => {
     const nextTab = tab || activeTab
 
     // Mark currently visible content as read when opening the notification center
@@ -144,6 +159,7 @@ export function useNotifications() {
       markAnnouncementsAsRead()
     }
 
+    setSelectedAnnouncementKey(announcementKey)
     setActiveTab(nextTab)
     setPopoverOpen(true)
   }
@@ -158,7 +174,8 @@ export function useNotifications() {
   }
 
   // Handle tab change - mark announcements as read when switching to that tab
-  const handleTabChange = (tab: 'notice' | 'announcements') => {
+  const handleTabChange = (tab: NotificationTab) => {
+    setSelectedAnnouncementKey(undefined)
     setActiveTab(tab)
 
     if (tab === 'announcements') {
@@ -181,6 +198,7 @@ export function useNotifications() {
     popoverOpen,
     setPopoverOpen: handlePopoverOpenChange,
     activeTab,
+    selectedAnnouncementKey,
     setActiveTab: handleTabChange,
 
     // Actions

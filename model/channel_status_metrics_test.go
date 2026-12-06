@@ -2,7 +2,9 @@ package model
 
 import (
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
@@ -13,8 +15,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// openChannelStatusLogDB opens a throwaway log database per dialect so the
-// aggregation SQL is exercised on every supported backend.
+// openChannelStatusLogDB opens a log database for aggregation tests. MySQL and
+// PostgreSQL DSNs must point to disposable databases: the fixture drops logs.
 func openChannelStatusLogDB(t *testing.T, dialect string) *gorm.DB {
 	t.Helper()
 	var driver gorm.Dialector
@@ -33,6 +35,8 @@ func openChannelStatusLogDB(t *testing.T, dialect string) *gorm.DB {
 			t.Skip("TEST_POSTGRES_DSN is not configured")
 		}
 		driver = postgres.Open(dsn)
+	case "clickhouse":
+		driver = isolatedClickHouseTestDriver(t)
 	default:
 		t.Fatalf("unknown dialect %q", dialect)
 	}
@@ -40,31 +44,22 @@ func openChannelStatusLogDB(t *testing.T, dialect string) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+	if dialect == "clickhouse" {
+		require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
+		return db
+	}
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.Migrator().DropTable(&Log{}))
+	t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&Log{})) })
 	require.NoError(t, db.AutoMigrate(&Log{}))
-	t.Cleanup(func() {
-		require.NoError(t, db.Migrator().DropTable(&Log{}))
-		require.NoError(t, sqlDB.Close())
-	})
 	return db
 }
 
 func TestRequestHistoryLogCleanupKeepsRecentAndUnrelatedLogs(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres", "clickhouse"} {
 		t.Run(dialect, func(t *testing.T) {
-			var db *gorm.DB
-			if dialect == "clickhouse" {
-				var err error
-				db, err = gorm.Open(isolatedClickHouseTestDriver(t), &gorm.Config{})
-				require.NoError(t, err)
-				sqlDB, err := db.DB()
-				require.NoError(t, err)
-				t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
-				require.NoError(t, db.Exec(clickHouseLogCreateTableSQL(0)).Error)
-			} else {
-				db = openChannelStatusLogDB(t, dialect)
-			}
+			db := openChannelStatusLogDB(t, dialect)
 			previousDB, previousType := LOG_DB, common.LogDatabaseType()
 			LOG_DB = db
 			common.SetLogDatabaseType(common.DatabaseType(dialect))
@@ -99,6 +94,69 @@ func TestRequestHistoryLogCleanupKeepsRecentAndUnrelatedLogs(t *testing.T) {
 			var requestIDs []string
 			require.NoError(t, db.Model(&Log{}).Pluck("request_id", &requestIDs).Error)
 			assert.ElementsMatch(t, []string{"recent-consume", "old-management"}, requestIDs)
+		})
+	}
+}
+
+func TestGetPublicUsageTrendCumulativeTotalsAndFallbackRates(t *testing.T) {
+	const day = int64(24 * time.Hour / time.Second)
+	now := time.Date(2024, time.March, 15, 12, 0, 0, 0, time.UTC)
+	start := now.UTC().Truncate(24 * time.Hour).Add(-13 * 24 * time.Hour).Unix()
+	today := start + 13*day
+
+	logs := []Log{
+		// The cumulative baseline includes retained usage before the chart window.
+		{Type: LogTypeConsume, CreatedAt: start - 60*day, PromptTokens: 975_000},
+		{Type: LogTypeError, CreatedAt: start - 1, PromptTokens: 99},
+		// Repeated consume rows contribute all tokens, but the fallback is one request.
+		{RequestId: "fallback", Type: LogTypeError, CreatedAt: start + day - 1},
+		{RequestId: "fallback", Type: LogTypeConsume, CreatedAt: start + day, PromptTokens: 5_000, CompletionTokens: 5_000},
+		{RequestId: "fallback", Type: LogTypeConsume, CreatedAt: start + day + 1, PromptTokens: 5_000},
+		{Type: LogTypeError, CreatedAt: start + day + 2},
+		// A single request still contributes to both the total and the success rate.
+		{Type: LogTypeConsume, CreatedAt: start + 5*day, PromptTokens: 5_000},
+		{Type: LogTypeConsume, CreatedAt: today - day, CompletionTokens: 5_000},
+		// Cross-midnight outcomes belong to today, and today's usage is included up to now.
+		{RequestId: "today-success", Type: LogTypeError, CreatedAt: today - 60},
+		{RequestId: "today-success", Type: LogTypeConsume, CreatedAt: today, PromptTokens: 10_000},
+		{Type: LogTypeError, CreatedAt: now.Unix()},
+		{Type: LogTypeConsume, CreatedAt: now.Unix() + 1, PromptTokens: 100_000},
+	}
+	// ClickHouse does not generate log IDs in the database.
+	for i := range logs {
+		logs[i].Id = i + 1
+	}
+
+	for _, dialect := range []string{"sqlite", "mysql", "postgres", "clickhouse"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openChannelStatusLogDB(t, dialect)
+			previousDB, previousType := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			t.Cleanup(func() {
+				LOG_DB = previousDB
+				common.SetLogDatabaseType(previousType)
+			})
+
+			query := "SELECT version()"
+			if dialect == "sqlite" {
+				query = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, db.Raw(query).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+			logs := slices.Clone(logs)
+			require.NoError(t, db.Create(&logs).Error)
+
+			points, err := GetPublicUsageTrend(t.Context(), now)
+			require.NoError(t, err)
+			require.Len(t, points, 14)
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-02", CumulativeTokens: 975_000}, points[0])
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-03", CumulativeTokens: 990_000, SuccessRate: new(50.0)}, points[1])
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-04", CumulativeTokens: 990_000}, points[2])
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-07", CumulativeTokens: 995_000, SuccessRate: new(100.0)}, points[5])
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-14", CumulativeTokens: 1_000_000, SuccessRate: new(100.0)}, points[12])
+			assert.Equal(t, PublicUsageTrendPoint{Date: "2024-03-15", CumulativeTokens: 1_010_000, SuccessRate: new(50.0)}, points[13])
 		})
 	}
 }

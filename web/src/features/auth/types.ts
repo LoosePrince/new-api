@@ -188,6 +188,9 @@ export interface SystemStatus {
   quota_remind_enabled?: boolean
   /** Site default low balance reminder threshold, in quota units */
   quota_remind_threshold?: number
+  public_usage_overview_enabled?: boolean
+  public_channel_contribution_enabled?: boolean
+  public_channel_contribution_email?: string
   [key: string]: unknown
 }
 

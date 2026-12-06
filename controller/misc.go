@@ -91,36 +91,38 @@ func GetStatus(c *gin.Context) {
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
-		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
-		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
-		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
-		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
-		"enable_batch_update":           common.BatchUpdateEnabled,
-		"enable_drawing":                common.DrawingEnabled,
-		"enable_task":                   common.TaskEnabled,
-		"enable_data_export":            common.DataExportEnabled,
-		"data_export_default_time":      common.DataExportDefaultTime,
-		"default_collapse_sidebar":      common.DefaultCollapseSidebar,
-		"mj_notify_enabled":             setting.MjNotifyEnabled,
-		"chats":                         setting.Chats,
-		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
-		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
-		"register_enabled":              common.RegisterEnabled,
-		"password_login_enabled":        common.PasswordLoginEnabled,
-		"password_register_enabled":     common.PasswordRegisterEnabled,
-		"default_use_auto_group":        setting.DefaultUseAutoGroup,
-		"public_chat_enabled":           publicHome.ChatEnabled,
-		"public_chat_group":             publicHome.ChatGroup,
-		"public_chat_endpoint":          ratio_setting.GetGroupPolicy(publicHome.ChatGroup).Endpoint,
-		"public_chat_routing_mode":      publicHome.ChatRoutingMode,
-		"public_chat_model":             publicHome.ChatModel,
-		"public_api_group":              publicApiGroup,
-		"public_api_endpoint":           publicApiPolicy.Endpoint,
-		"public_api_require_key":        publicApiRequireKey,
-		"public_api_allow_no_model":     publicApiPolicy.AllowNoModel,
-		"public_api_has_fallback":       publicApiHasFallback,
-		"public_stats_enabled":          publicHome.StatsEnabled,
-		"public_channel_status_enabled": publicHome.ChannelStatusEnabled,
+		"display_in_currency":                 operation_setting.IsCurrencyDisplay(),
+		"quota_display_type":                  operation_setting.GetQuotaDisplayType(),
+		"custom_currency_symbol":              operation_setting.GetGeneralSetting().CustomCurrencySymbol,
+		"custom_currency_exchange_rate":       operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
+		"enable_batch_update":                 common.BatchUpdateEnabled,
+		"enable_drawing":                      common.DrawingEnabled,
+		"enable_task":                         common.TaskEnabled,
+		"enable_data_export":                  common.DataExportEnabled,
+		"data_export_default_time":            common.DataExportDefaultTime,
+		"default_collapse_sidebar":            common.DefaultCollapseSidebar,
+		"mj_notify_enabled":                   setting.MjNotifyEnabled,
+		"chats":                               setting.Chats,
+		"demo_site_enabled":                   operation_setting.DemoSiteEnabled,
+		"self_use_mode_enabled":               operation_setting.SelfUseModeEnabled,
+		"register_enabled":                    common.RegisterEnabled,
+		"password_login_enabled":              common.PasswordLoginEnabled,
+		"password_register_enabled":           common.PasswordRegisterEnabled,
+		"default_use_auto_group":              setting.DefaultUseAutoGroup,
+		"public_chat_enabled":                 publicHome.ChatEnabled,
+		"public_chat_group":                   publicHome.ChatGroup,
+		"public_chat_endpoint":                ratio_setting.GetGroupPolicy(publicHome.ChatGroup).Endpoint,
+		"public_chat_routing_mode":            publicHome.ChatRoutingMode,
+		"public_chat_model":                   publicHome.ChatModel,
+		"public_api_group":                    publicApiGroup,
+		"public_api_endpoint":                 publicApiPolicy.Endpoint,
+		"public_api_require_key":              publicApiRequireKey,
+		"public_api_allow_no_model":           publicApiPolicy.AllowNoModel,
+		"public_api_has_fallback":             publicApiHasFallback,
+		"public_usage_overview_enabled":       publicHome.UsageOverviewEnabled,
+		"public_channel_contribution_enabled": publicHome.ChannelContributionEnabled,
+		"public_stats_enabled":                publicHome.StatsEnabled,
+		"public_channel_status_enabled":       publicHome.ChannelStatusEnabled,
 		// The status route stays reachable only while the published home mode
 		// keeps the dedicated page, so the guard can decide without a second
 		// request.
@@ -167,6 +169,9 @@ func GetStatus(c *gin.Context) {
 	// 根据启用状态注入可选内容
 	if cs.ApiInfoEnabled {
 		data["api_info"] = console_setting.GetApiInfo()
+	}
+	if publicHome.ChannelContributionEnabled && publicHome.ChannelContributionEmail != "" {
+		data["public_channel_contribution_email"] = publicHome.ChannelContributionEmail
 	}
 	if cs.AnnouncementsEnabled {
 		data["announcements"] = console_setting.GetAnnouncements()

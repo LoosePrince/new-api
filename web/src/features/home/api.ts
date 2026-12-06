@@ -17,11 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   HomePageContentResponse,
   PublicChatStreamChunk,
   PublicRuntimeStatsResponse,
+  PublicUsageTrend,
 } from './types'
 
 // ============================================================================
@@ -45,6 +47,11 @@ export async function getHomePageContent(): Promise<HomePageContentResponse> {
 export async function getPublicRuntimeStats(): Promise<PublicRuntimeStatsResponse> {
   const res = await api.get('/api/public/stats')
   return res.data
+}
+
+export async function getPublicUsageTrend(): Promise<PublicUsageTrend> {
+  const res = await api.get('/api/public/usage-trend')
+  return requireServerSuccess(res.data).data
 }
 
 export async function sendPublicChatMessage(

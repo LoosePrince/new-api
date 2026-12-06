@@ -83,6 +83,9 @@ func InitOptionMap() {
 	common.OptionMap["About"] = ""
 	common.OptionMap["HomePageContent"] = ""
 	publicHomeSettings := setting.GetPublicHomeSettings()
+	common.OptionMap[setting.PublicUsageOverviewEnabledOption] = strconv.FormatBool(publicHomeSettings.UsageOverviewEnabled)
+	common.OptionMap[setting.PublicChannelContributionEnabledOption] = strconv.FormatBool(publicHomeSettings.ChannelContributionEnabled)
+	common.OptionMap[setting.PublicChannelContributionEmailOption] = publicHomeSettings.ChannelContributionEmail
 	common.OptionMap[setting.PublicStatsEnabledOption] = strconv.FormatBool(publicHomeSettings.StatsEnabled)
 	common.OptionMap[setting.PublicChannelStatusEnabledOption] = strconv.FormatBool(publicHomeSettings.ChannelStatusEnabled)
 	common.OptionMap[setting.PublicChannelStatusHomeModeOption] = publicHomeSettings.ChannelStatusHomeMode

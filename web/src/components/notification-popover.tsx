@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 import { Bell, Megaphone } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { RichContent } from '@/components/rich-content'
@@ -40,26 +41,24 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  getAnnouncementKey,
+  type NotificationAnnouncement,
+  type NotificationTab,
+} from '@/hooks/use-notifications'
 import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
-
-interface AnnouncementItem {
-  id?: number | string
-  type?: string
-  content?: string
-  extra?: string
-  publishDate?: string | Date
-}
 
 interface NotificationPopoverProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   unreadCount: number
-  activeTab: 'notice' | 'announcements'
-  onTabChange: (tab: 'notice' | 'announcements') => void
+  activeTab: NotificationTab
+  onTabChange: (tab: NotificationTab) => void
   notice: string
-  announcements: AnnouncementItem[]
+  announcements: NotificationAnnouncement[]
+  selectedAnnouncementKey?: string
   loading: boolean
   className?: string
 }
@@ -137,19 +136,6 @@ function AnnouncementDot({ type }: { type?: string }) {
   )
 }
 
-function getAnnouncementRenderKey(announcement: AnnouncementItem): string {
-  if (announcement.id !== undefined && announcement.id !== null) {
-    return `id:${announcement.id}`
-  }
-
-  return JSON.stringify({
-    content: announcement.content ?? '',
-    extra: announcement.extra ?? '',
-    publishDate: announcement.publishDate ?? '',
-    type: announcement.type ?? '',
-  })
-}
-
 /**
  * Empty state component
  */
@@ -215,13 +201,23 @@ function NoticeContent({
  */
 function AnnouncementsContent({
   announcements,
+  selectedAnnouncementKey,
   loading,
   t,
 }: {
-  announcements: AnnouncementItem[]
+  announcements: NotificationAnnouncement[]
+  selectedAnnouncementKey?: string
   loading: boolean
   t: TFunction
 }) {
+  const selectedRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const selected = selectedRef.current
+    if (!selected) return
+    selected.scrollIntoView?.({ block: 'nearest' })
+    selected.focus({ preventScroll: true })
+  }, [selectedAnnouncementKey, loading])
+
   if (loading) {
     return (
       <EmptyState
@@ -242,7 +238,8 @@ function AnnouncementsContent({
     <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
       <div className='flex flex-col'>
         {announcements.map((item, idx) => {
-          const announcementKey = getAnnouncementRenderKey(item)
+          const announcementKey = getAnnouncementKey(item)
+          const selected = announcementKey === selectedAnnouncementKey
           const publishDate = item.publishDate
             ? new Date(item.publishDate)
             : null
@@ -255,7 +252,11 @@ function AnnouncementsContent({
 
           return (
             <div key={announcementKey}>
-              <div className='py-3'>
+              <div
+                ref={selected ? selectedRef : undefined}
+                tabIndex={selected ? -1 : undefined}
+                className={cn('py-3', selected && 'bg-muted rounded-md px-2')}
+              >
                 <div className='flex items-start gap-3'>
                   <AnnouncementDot type={item.type} />
                   <div className='flex min-w-0 flex-1 flex-col gap-2'>
@@ -298,6 +299,7 @@ export function NotificationPopover({
   onTabChange,
   notice,
   announcements,
+  selectedAnnouncementKey,
   loading,
   className,
 }: NotificationPopoverProps) {
@@ -328,6 +330,7 @@ export function NotificationPopover({
       <PopoverContent
         align='end'
         sideOffset={8}
+        initialFocus={selectedAnnouncementKey ? false : undefined}
         className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
       >
         <PopoverHeader className='gap-1 px-1'>
@@ -359,6 +362,7 @@ export function NotificationPopover({
           <TabsContent value='announcements' className='mt-2'>
             <AnnouncementsContent
               announcements={announcements}
+              selectedAnnouncementKey={selectedAnnouncementKey}
               loading={loading}
               t={t}
             />

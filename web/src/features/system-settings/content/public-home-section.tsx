@@ -56,6 +56,12 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 
 const publicHomeSchema = z.object({
+  PublicUsageOverviewEnabled: z.boolean(),
+  PublicChannelContributionEnabled: z.boolean(),
+  PublicChannelContributionEmail: z
+    .string()
+    .trim()
+    .pipe(z.union([z.literal(''), z.email().max(254)])),
   PublicStatsEnabled: z.boolean(),
   PublicChannelStatusEnabled: z.boolean(),
   PublicChannelStatusHomeMode: z.enum([
@@ -256,6 +262,68 @@ export function PublicHomeSection(props: PublicHomeSectionProps) {
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
+          />
+          <FormField
+            control={form.control}
+            name='PublicUsageOverviewEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Enable public usage overview')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Show recent daily usage and system announcements above API access.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='PublicChannelContributionEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Enable channel contributions')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Invite visitors to contribute upstream API channels from the home page.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='PublicChannelContributionEmail'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Site operator email (optional)')}</FormLabel>
+                <FormControl>
+                  <Input {...field} type='email' maxLength={254} />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'This address becomes public when channel contributions are enabled.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
           />
           <FormField
             control={form.control}

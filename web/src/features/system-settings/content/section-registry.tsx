@@ -60,6 +60,11 @@ const CONTENT_SECTIONS = [
     build: (settings: ContentSettings) => (
       <PublicHomeSection
         defaultValues={{
+          PublicUsageOverviewEnabled: settings.PublicUsageOverviewEnabled,
+          PublicChannelContributionEnabled:
+            settings.PublicChannelContributionEnabled,
+          PublicChannelContributionEmail:
+            settings.PublicChannelContributionEmail,
           PublicStatsEnabled: settings.PublicStatsEnabled,
           PublicChannelStatusEnabled: settings.PublicChannelStatusEnabled,
           PublicChannelStatusHomeMode: settings.PublicChannelStatusHomeMode,

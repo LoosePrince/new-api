@@ -2,6 +2,7 @@ package setting
 
 import (
 	"fmt"
+	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,21 +13,24 @@ import (
 )
 
 const (
-	PublicStatsEnabledOption              = "PublicStatsEnabled"
-	PublicChannelStatusEnabledOption      = "PublicChannelStatusEnabled"
-	PublicChannelStatusHomeModeOption     = "PublicChannelStatusHomeMode"
-	PublicChannelStatusChannelModeOption  = "PublicChannelStatusChannelMode"
-	PublicChannelStatusChannelIDsOption   = "PublicChannelStatusChannelIDs"
-	PublicChannelStatusModelEnabledOption = "PublicChannelStatusModelEnabled"
-	PublicChatEnabledOption               = "PublicChatEnabled"
-	PublicChatGroupOption                 = "PublicChatGroup"
-	PublicChatRoutingModeOption           = "PublicChatRoutingMode"
-	PublicChatModelOption                 = "PublicChatModel"
-	PublicApiGroupOption                  = "PublicApiGroup"
-	PublicStatsRequestAdjustmentOption    = "PublicStatsRequestAdjustment"
-	PublicStatsTokenAdjustmentOption      = "PublicStatsTokenAdjustment"
-	PublicStatsSuccessAdjustmentOption    = "PublicStatsSuccessAdjustment"
-	PublicStatsFailureAdjustmentOption    = "PublicStatsFailureAdjustment"
+	PublicUsageOverviewEnabledOption       = "PublicUsageOverviewEnabled"
+	PublicChannelContributionEnabledOption = "PublicChannelContributionEnabled"
+	PublicChannelContributionEmailOption   = "PublicChannelContributionEmail"
+	PublicStatsEnabledOption               = "PublicStatsEnabled"
+	PublicChannelStatusEnabledOption       = "PublicChannelStatusEnabled"
+	PublicChannelStatusHomeModeOption      = "PublicChannelStatusHomeMode"
+	PublicChannelStatusChannelModeOption   = "PublicChannelStatusChannelMode"
+	PublicChannelStatusChannelIDsOption    = "PublicChannelStatusChannelIDs"
+	PublicChannelStatusModelEnabledOption  = "PublicChannelStatusModelEnabled"
+	PublicChatEnabledOption                = "PublicChatEnabled"
+	PublicChatGroupOption                  = "PublicChatGroup"
+	PublicChatRoutingModeOption            = "PublicChatRoutingMode"
+	PublicChatModelOption                  = "PublicChatModel"
+	PublicApiGroupOption                   = "PublicApiGroup"
+	PublicStatsRequestAdjustmentOption     = "PublicStatsRequestAdjustment"
+	PublicStatsTokenAdjustmentOption       = "PublicStatsTokenAdjustment"
+	PublicStatsSuccessAdjustmentOption     = "PublicStatsSuccessAdjustment"
+	PublicStatsFailureAdjustmentOption     = "PublicStatsFailureAdjustment"
 )
 
 // The home page can show the compact site bar (coarse) or the full overview
@@ -54,6 +58,9 @@ const (
 const maxPublicChannelStatusChannelIDs = 1000
 
 type PublicHomeSettings struct {
+	UsageOverviewEnabled       bool
+	ChannelContributionEnabled bool
+	ChannelContributionEmail   string
 	StatsEnabled               bool
 	ChannelStatusEnabled       bool
 	ChannelStatusHomeMode      string
@@ -110,12 +117,14 @@ func GetPublicHomeSettings() PublicHomeSettings {
 
 func IsPublicHomeOption(key string) bool {
 	switch key {
-	case PublicStatsEnabledOption, PublicChannelStatusEnabledOption,
+	case PublicUsageOverviewEnabledOption, PublicChannelContributionEnabledOption,
+		PublicStatsEnabledOption, PublicChannelStatusEnabledOption,
 		PublicChannelStatusHomeModeOption,
 		PublicChannelStatusChannelModeOption, PublicChannelStatusChannelIDsOption,
 		PublicChannelStatusModelEnabledOption,
 		PublicChatEnabledOption,
 		PublicChatGroupOption, PublicChatRoutingModeOption, PublicChatModelOption, PublicApiGroupOption,
+		PublicChannelContributionEmailOption,
 		PublicStatsRequestAdjustmentOption, PublicStatsTokenAdjustmentOption,
 		PublicStatsSuccessAdjustmentOption, PublicStatsFailureAdjustmentOption:
 		return true
@@ -126,10 +135,19 @@ func IsPublicHomeOption(key string) bool {
 
 func ValidatePublicHomeOption(key, value string) error {
 	switch key {
-	case PublicStatsEnabledOption, PublicChannelStatusEnabledOption,
+	case PublicUsageOverviewEnabledOption, PublicChannelContributionEnabledOption,
+		PublicStatsEnabledOption, PublicChannelStatusEnabledOption,
 		PublicChannelStatusModelEnabledOption, PublicChatEnabledOption:
 		if _, err := strconv.ParseBool(value); err != nil {
 			return fmt.Errorf("%s must be a boolean", key)
+		}
+	case PublicChannelContributionEmailOption:
+		email := strings.TrimSpace(value)
+		if email != "" {
+			address, err := mail.ParseAddress(email)
+			if err != nil || len(email) > 254 || address.Name != "" || address.Address != email {
+				return fmt.Errorf("%s must be an email address", key)
+			}
 		}
 	case PublicChannelStatusHomeModeOption:
 		switch value {
@@ -209,6 +227,12 @@ func UpdatePublicHomeOption(key, value string) error {
 	defer publicHomeSettings.Unlock()
 
 	switch key {
+	case PublicUsageOverviewEnabledOption:
+		publicHomeSettings.value.UsageOverviewEnabled, _ = strconv.ParseBool(value)
+	case PublicChannelContributionEnabledOption:
+		publicHomeSettings.value.ChannelContributionEnabled, _ = strconv.ParseBool(value)
+	case PublicChannelContributionEmailOption:
+		publicHomeSettings.value.ChannelContributionEmail = strings.TrimSpace(value)
 	case PublicStatsEnabledOption:
 		publicHomeSettings.value.StatsEnabled, _ = strconv.ParseBool(value)
 	case PublicChannelStatusEnabledOption:

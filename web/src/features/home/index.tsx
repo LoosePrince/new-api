@@ -28,6 +28,8 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Promo, PublicChat, RuntimeStats } from './components'
 import { ApiAccess } from './components/sections/api-access'
+import { ChannelContribution } from './components/sections/channel-contribution'
+import { UsageOverview } from './components/sections/usage-overview'
 import { useHomePageContent } from './hooks'
 
 export function Home() {
@@ -123,11 +125,17 @@ export function Home() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <Promo isAuthenticated={isAuthenticated} />
-      <ApiAccess />
-      <RuntimeStats />
-      <PublicChat />
-      <Footer />
+      {(notifications) => (
+        <>
+          <Promo isAuthenticated={isAuthenticated} />
+          <UsageOverview notifications={notifications} />
+          <ApiAccess />
+          <RuntimeStats />
+          <ChannelContribution isAuthenticated={isAuthenticated} />
+          <PublicChat />
+          <Footer />
+        </>
+      )}
     </PublicLayout>
   )
 }

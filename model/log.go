@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strconv"
@@ -1152,6 +1153,101 @@ func GetPublicRuntimeStats() (PublicRuntimeStats, error) {
 		}
 	}
 	return stats, nil
+}
+
+type PublicUsageTrendPoint struct {
+	Date             string   `json:"date"`
+	CumulativeTokens int64    `json:"cumulative_tokens"`
+	SuccessRate      *float64 `json:"success_rate"`
+}
+
+// GetPublicUsageTrend returns 14 UTC dates including today. Token totals include
+// all retained consume logs up to the end of each date (or now for today).
+// Request success rates count each gateway request once on its outcome day.
+func GetPublicUsageTrend(ctx context.Context, now time.Time) ([]PublicUsageTrendPoint, error) {
+	const days = 14
+	const day = 24 * time.Hour
+	start := now.UTC().Truncate(day).Add(-(days - 1) * day)
+	startTimestamp := start.Unix()
+	logs := LOG_DB.WithContext(ctx).Model(&Log{})
+
+	// Aggregate older usage in the database; only recent request IDs are needed
+	// for the per-day success rates.
+	var cumulativeTokens int64
+	if err := logs.Session(&gorm.Session{}).
+		Select("COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0)").
+		Where("created_at < ? AND type = ?", startTimestamp, LogTypeConsume).
+		Row().Scan(&cumulativeTokens); err != nil {
+		return nil, err
+	}
+
+	rows, err := logs.
+		Select("created_at, request_id, type, COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0)").
+		Where("created_at >= ? AND created_at <= ? AND type IN ?", startTimestamp, now.Unix(), []int{LogTypeConsume, LogTypeError}).
+		Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var buckets [days]PublicRuntimeStats
+	type outcome struct {
+		day     int
+		success bool
+	}
+	outcomes := make(map[string]outcome)
+	for rows.Next() {
+		var createdAt, promptTokens, completionTokens int64
+		var requestID sql.NullString
+		var logType int
+		if err := rows.Scan(&createdAt, &requestID, &logType, &promptTokens, &completionTokens); err != nil {
+			return nil, err
+		}
+
+		dayIndex := int((createdAt - startTimestamp) / int64(day/time.Second))
+		bucket := &buckets[dayIndex]
+		success := logType == LogTypeConsume
+		if success {
+			bucket.Tokens += promptTokens + completionTokens
+		}
+		if requestID.String == "" {
+			bucket.Requests++
+			if success {
+				bucket.SuccessRequests++
+			}
+			continue
+		}
+
+		previous, exists := outcomes[requestID.String]
+		if !exists || (success && !previous.success) || (success == previous.success && dayIndex > previous.day) {
+			outcomes[requestID.String] = outcome{day: dayIndex, success: success}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, result := range outcomes {
+		bucket := &buckets[result.day]
+		bucket.Requests++
+		if result.success {
+			bucket.SuccessRequests++
+		}
+	}
+
+	points := make([]PublicUsageTrendPoint, days)
+	for i := range points {
+		bucket := buckets[i]
+		cumulativeTokens += bucket.Tokens
+		points[i] = PublicUsageTrendPoint{
+			Date:             start.Add(time.Duration(i) * day).Format(time.DateOnly),
+			CumulativeTokens: cumulativeTokens,
+		}
+		if bucket.Requests > 0 {
+			points[i].SuccessRate = new(float64(bucket.SuccessRequests) / float64(bucket.Requests) * 100)
+		}
+	}
+	return points, nil
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {

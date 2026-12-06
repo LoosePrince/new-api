@@ -1,6 +1,7 @@
 package setting
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -21,6 +22,38 @@ func TestPublicApiGroupOption(t *testing.T) {
 
 	require.NoError(t, UpdatePublicHomeOption(PublicApiGroupOption, "default"))
 	assert.Equal(t, "default", GetPublicHomeSettings().ApiGroup)
+}
+
+func TestPublicUsageOverviewAndChannelContributionOptions(t *testing.T) {
+	previous := GetPublicHomeSettings()
+	t.Cleanup(func() {
+		require.NoError(t, UpdatePublicHomeOption(PublicUsageOverviewEnabledOption, fmt.Sprint(previous.UsageOverviewEnabled)))
+		require.NoError(t, UpdatePublicHomeOption(PublicChannelContributionEnabledOption, fmt.Sprint(previous.ChannelContributionEnabled)))
+		require.NoError(t, UpdatePublicHomeOption(PublicChannelContributionEmailOption, previous.ChannelContributionEmail))
+	})
+
+	for _, key := range []string{
+		PublicUsageOverviewEnabledOption,
+		PublicChannelContributionEnabledOption,
+		PublicChannelContributionEmailOption,
+	} {
+		assert.True(t, IsPublicHomeOption(key))
+	}
+	assert.Error(t, ValidatePublicHomeOption(PublicUsageOverviewEnabledOption, "maybe"))
+	assert.Error(t, ValidatePublicHomeOption(PublicChannelContributionEnabledOption, "maybe"))
+	assert.NoError(t, ValidatePublicHomeOption(PublicChannelContributionEmailOption, ""))
+	assert.NoError(t, ValidatePublicHomeOption(PublicChannelContributionEmailOption, "operator@example.org"))
+	assert.Error(t, ValidatePublicHomeOption(PublicChannelContributionEmailOption, "Name <operator@example.org>"))
+	assert.Error(t, ValidatePublicHomeOption(PublicChannelContributionEmailOption, "not-an-email"))
+	assert.Error(t, ValidatePublicHomeOption(PublicChannelContributionEmailOption, "operator@example.org extra"))
+
+	require.NoError(t, UpdatePublicHomeOption(PublicUsageOverviewEnabledOption, "true"))
+	require.NoError(t, UpdatePublicHomeOption(PublicChannelContributionEnabledOption, "true"))
+	require.NoError(t, UpdatePublicHomeOption(PublicChannelContributionEmailOption, " operator@example.org "))
+	settings := GetPublicHomeSettings()
+	assert.True(t, settings.UsageOverviewEnabled)
+	assert.True(t, settings.ChannelContributionEnabled)
+	assert.Equal(t, "operator@example.org", settings.ChannelContributionEmail)
 }
 
 // TestPublicChannelStatusOptions pins the published status settings: the home
