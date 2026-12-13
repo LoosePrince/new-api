@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/channel_model_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 )
@@ -478,6 +480,8 @@ func updatePricing() {
 		pricingMap = append(pricingMap, pricing)
 	}
 
+	pricingMap = appendChannelModelAliasPricing(pricingMap, enableAbilities)
+
 	// 防止大更新后数据不通用
 	if len(pricingMap) > 0 {
 		pricingMap[0].PricingVersion = "5a90f2b86c08bd983a9a2e6d66c255f4eaef9c4bc934386d2b6ae84ef0ff1f1f"
@@ -499,4 +503,71 @@ func updatePricing() {
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
 	return supportedEndpointMap
+}
+
+// appendChannelModelAliasPricing adds one catalogue entry per channel whose
+// effective model configuration differs from the channel sharing the plain
+// model name. The alias keeps the base model's groups, plugin pricing
+// variants, and endpoints, and replaces only the fields the channel overrides.
+func appendChannelModelAliasPricing(pricingMap []Pricing, abilities []AbilityWithChannel) []Pricing {
+	modelChannels := make(map[string][]int, len(abilities))
+	for _, ability := range abilities {
+		modelChannels[ability.Model] = append(modelChannels[ability.Model], ability.ChannelId)
+	}
+	baseByName := make(map[string]*Pricing, len(pricingMap))
+	for i := range pricingMap {
+		baseByName[pricingMap[i].ModelName] = &pricingMap[i]
+	}
+	for _, name := range slices.Sorted(maps.Keys(modelChannels)) {
+		base, exists := baseByName[name]
+		if !exists {
+			continue
+		}
+		identity := ResolveChannelModelIdentity(name, modelChannels[name])
+		for alias, channelID := range identity.Aliases {
+			aliasPricing := *base
+			aliasPricing.ModelName = alias
+			effective := channel_model_setting.Resolve(channelID, name)
+			if effective.UsePrice {
+				aliasPricing.ModelPrice = effective.ModelPrice
+				aliasPricing.ModelRatio = 0
+				aliasPricing.CompletionRatio = 0
+				aliasPricing.QuotaType = 1
+			} else {
+				aliasPricing.ModelPrice = 0
+				aliasPricing.ModelRatio = effective.ModelRatio
+				aliasPricing.CompletionRatio = effective.CompletionRatio
+				aliasPricing.QuotaType = 0
+			}
+			cacheRatio := effective.CacheRatio
+			aliasPricing.CacheRatio = &cacheRatio
+			createCacheRatio := effective.CreateCacheRatio
+			aliasPricing.CreateCacheRatio = &createCacheRatio
+			imageRatio := effective.ImageRatio
+			aliasPricing.ImageRatio = &imageRatio
+			if base.AudioRatio != nil || effective.AudioRatio != 1 {
+				audioRatio := effective.AudioRatio
+				aliasPricing.AudioRatio = &audioRatio
+			}
+			if base.AudioCompletionRatio != nil || effective.AudioCompletionRatio != 1 {
+				audioCompletionRatio := effective.AudioCompletionRatio
+				aliasPricing.AudioCompletionRatio = &audioCompletionRatio
+			}
+			aliasPricing.BillingMode = effective.BillingMode
+			aliasPricing.BillingExpr = effective.BillingExpr
+			// Catalogue metadata falls back to the base entry so an alias only
+			// replaces the fields its channel actually overrides.
+			if effective.Description != "" {
+				aliasPricing.Description = effective.Description
+			}
+			if effective.Icon != "" {
+				aliasPricing.Icon = effective.Icon
+			}
+			if effective.Tags != "" {
+				aliasPricing.Tags = effective.Tags
+			}
+			pricingMap = append(pricingMap, aliasPricing)
+		}
+	}
+	return pricingMap
 }

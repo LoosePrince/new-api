@@ -82,6 +82,18 @@ it.each([200, 400])(
       }
       if (
         config.method === 'get' &&
+        config.url === '/api/option/channel_model_options'
+      ) {
+        return {
+          data: { success: true, data: { entries: [] } },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      if (
+        config.method === 'get' &&
         config.url === '/api/option/model_pricing'
       ) {
         return {

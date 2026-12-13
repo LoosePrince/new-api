@@ -223,6 +223,8 @@ export type ContentSettings = {
   PublicChannelContributionEnabled: boolean
   PublicChannelContributionEmail: string
   PublicStatsEnabled: boolean
+  PublicContextLimitEnabled: boolean
+  PublicIPRateLimitEnabled: boolean
   PublicChannelStatusEnabled: boolean
   PublicChannelStatusHomeMode:
     | 'coarse'
@@ -460,6 +462,11 @@ export type SecuritySettings = {
   'ip_blacklist_setting.enabled': boolean
   'ip_blacklist_setting.ip_list': string[]
   'token_setting.max_user_tokens': number
+  'context_limit_setting.enabled': boolean
+  'context_limit_setting.default_context_length': number
+  'context_limit_setting.model_context_lengths': string
+  'ip_rate_limit_setting.rules': string
+  GroupRatio: string
 }
 
 export type UpstreamChannel = {

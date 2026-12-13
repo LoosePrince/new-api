@@ -36,6 +36,22 @@ type QuotaInfo struct {
 	ModelPrice    float64
 	ModelRatio    float64
 	GroupRatio    float64
+	// CompletionRatio, AudioRatio and AudioCompletionRatio carry the
+	// effective values of the serving channel, which may override the global
+	// model configuration. A zero value falls back to the global lookup so the
+	// realtime path keeps its previous behavior.
+	CompletionRatio      float64
+	AudioRatio           float64
+	AudioCompletionRatio float64
+}
+
+// effectiveRatio returns a caller-supplied ratio, or the model's global value
+// when the caller did not resolve a channel override.
+func effectiveRatio(value float64, lookup func() float64) float64 {
+	if value > 0 {
+		return value
+	}
+	return lookup()
 }
 
 func hasCustomModelRatio(modelName string, currentRatio float64) bool {
@@ -56,9 +72,15 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 		return common.QuotaFromDecimalChecked(quota)
 	}
 
-	completionRatio := decimal.NewFromFloat(ratio_setting.GetCompletionRatio(info.ModelName))
-	audioRatio := decimal.NewFromFloat(ratio_setting.GetAudioRatio(info.ModelName))
-	audioCompletionRatio := decimal.NewFromFloat(ratio_setting.GetAudioCompletionRatio(info.ModelName))
+	completionRatio := decimal.NewFromFloat(effectiveRatio(info.CompletionRatio, func() float64 {
+		return ratio_setting.GetCompletionRatio(info.ModelName)
+	}))
+	audioRatio := decimal.NewFromFloat(effectiveRatio(info.AudioRatio, func() float64 {
+		return ratio_setting.GetAudioRatio(info.ModelName)
+	}))
+	audioCompletionRatio := decimal.NewFromFloat(effectiveRatio(info.AudioCompletionRatio, func() float64 {
+		return ratio_setting.GetAudioCompletionRatio(info.ModelName)
+	}))
 
 	groupRatio := decimal.NewFromFloat(info.GroupRatio)
 	modelRatio := decimal.NewFromFloat(info.ModelRatio)
@@ -338,6 +360,11 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		UsePrice:   usePrice,
 		ModelRatio: modelRatio,
 		GroupRatio: groupRatio,
+		// The settled ratios come from the priced attempt, so a channel price
+		// override charges its own completion and audio ratios.
+		CompletionRatio:      completionRatio.InexactFloat64(),
+		AudioRatio:           audioRatio.InexactFloat64(),
+		AudioCompletionRatio: audioCompletionRatio.InexactFloat64(),
 	}
 
 	quota, clamp := calculateAudioQuota(quotaInfo)

@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/channel_model_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -75,13 +76,28 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 	}
 	billingModelName := info.GetBillingModelName()
-	modelPrice, usePrice := ratio_setting.GetModelPrice(billingModelName, false)
+	// A selected channel may override the model's price. Resolve once so every
+	// branch below charges the same effective configuration; a zero channel
+	// resolves to the global settings and behaves exactly as before.
+	channelID := requestChannelID(c, info)
+	channelEffective := channel_model_setting.Resolve(channelID, billingModelName)
+	channelOverride, hasChannelOverride := channel_model_setting.Get(channelID, billingModelName)
+	modelPrice, usePrice := channelEffective.ModelPrice, channelEffective.UsePrice
+	if hasChannelOverride && channelOverride.ModelPrice == nil && channelOverride.ModelRatio != nil {
+		// An override that only sets a ratio bills per token, as the global
+		// per-call price would otherwise win.
+		usePrice = false
+	}
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	// Check if this model uses tiered_expr billing
-	if billing_setting.GetBillingMode(billingModelName) == billing_setting.BillingModeTieredExpr {
-		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo)
+	billingMode := channelEffective.BillingMode
+	if hasChannelOverride && channelOverride.BillingMode != "" {
+		billingMode = channelOverride.BillingMode
+	}
+	if billingMode == billing_setting.BillingModeTieredExpr {
+		return modelPriceHelperTiered(c, info, billingModelName, channelEffective, channelOverride, hasChannelOverride, promptTokens, groupRatioInfo)
 	}
 
 	var preConsumedQuota int
@@ -102,28 +118,27 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			return hosttypes.PriceData{}, err
 		}
 		preConsumedTokens := float64(promptTokens) * preConsumeMultiplier
-		var success bool
-		var matchName string
-		modelRatio, success, matchName = ratio_setting.GetModelRatio(billingModelName)
-		if !success {
+		modelRatio = channelEffective.ModelRatio
+		if !channelEffective.ConfiguredRatio {
 			acceptUnsetRatio := false
 			if info.UserSetting.AcceptUnsetRatioModel {
 				acceptUnsetRatio = true
 			}
 			if !acceptUnsetRatio {
+				_, _, matchName := ratio_setting.GetModelRatio(billingModelName)
 				return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, matchName, info.UserId)
 			}
 		}
-		completionRatio = ratio_setting.GetCompletionRatio(billingModelName)
-		cacheRatio, _ = ratio_setting.GetCacheRatio(billingModelName)
-		cacheCreationRatio, _ = ratio_setting.GetCreateCacheRatio(billingModelName)
+		completionRatio = channelEffective.CompletionRatio
+		cacheRatio = channelEffective.CacheRatio
+		cacheCreationRatio = channelEffective.CreateCacheRatio
 		cacheCreationRatio5m = cacheCreationRatio
 		// 固定1h和5min缓存写入价格的比例
 		cacheCreationRatio1h = cacheCreationRatio * hosttypes.ClaudeCacheCreation1hMultiplier
 		cacheCreationRatio12h = cacheCreationRatio * hosttypes.OpenAICacheCreation12hMultiplier
-		imageRatio, _ = ratio_setting.GetImageRatio(billingModelName)
-		audioRatio = ratio_setting.GetAudioRatio(billingModelName)
-		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(billingModelName)
+		imageRatio = channelEffective.ImageRatio
+		audioRatio = channelEffective.AudioRatio
+		audioCompletionRatio = channelEffective.AudioCompletionRatio
 		ratio := modelRatio * groupRatioInfo.GroupRatio
 		quota, err := common.QuotaFromFloatStrict(preConsumedTokens * ratio)
 		if err != nil {
@@ -219,19 +234,36 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hosttypes.PriceData, error) {
 	groupRatioInfo := HandleGroupRatio(c, info)
 
+	// A channel may override the per-call price or ratio of the model.
+	channelID := requestChannelID(c, info)
+	override, hasOverride := channel_model_setting.Get(channelID, info.OriginModelName)
+	effective := channel_model_setting.Resolve(channelID, info.OriginModelName)
+
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success
 	var modelRatio float64
 
+	if !success && effective.UsePrice {
+		// A channel override may introduce a per-call price the global
+		// configuration does not have.
+		modelPrice, success, usePrice = effective.ModelPrice, true, true
+	} else if hasOverride && override.ModelPrice == nil && override.ModelRatio != nil {
+		// A ratio-only override bills per call at that ratio's estimate.
+		success, usePrice = false, false
+	}
+
 	if !success {
 		defaultPrice, ok := ratio_setting.GetDefaultModelPriceMap()[info.OriginModelName]
-		if ok {
+		if ok && !hasOverride {
 			modelPrice = defaultPrice
 			usePrice = true
 		} else {
 			var ratioSuccess bool
 			var matchName string
 			modelRatio, ratioSuccess, matchName = ratio_setting.GetModelRatio(info.OriginModelName)
+			if hasOverride {
+				modelRatio, ratioSuccess = effective.ModelRatio, true
+			}
 			acceptUnsetRatio := false
 			if info.UserSetting.AcceptUnsetRatioModel {
 				acceptUnsetRatio = true
@@ -347,9 +379,73 @@ func resolveBillingModelName(origin string) string {
 	return matched
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
-	exprStr, ok := billing_setting.GetBillingExpr(billingModelName)
-	if !ok {
+// HasChannelModelPricing reports whether the channel carries a pricing
+// override for the model. The relay reprices the pre-consume estimate with it
+// once the channel is known.
+func HasChannelModelPricing(channelID int, modelName string) bool {
+	if channelID <= 0 {
+		return false
+	}
+	override, ok := channel_model_setting.Get(channelID, modelName)
+	return ok && override.HasPricing()
+}
+
+// RepriceForSelectedChannel applies the selected channel's effective model
+// price to the request's estimate. It runs after channel selection and before
+// each upstream attempt, so a retry on a different channel reserves that
+// channel's price; the final attempt's price is the one settlement reads from
+// PriceData. A channel without an override leaves the estimate unchanged.
+func RepriceForSelectedChannel(c *gin.Context, info *relaycommon.RelayInfo) error {
+	if info == nil {
+		return nil
+	}
+	if requestChannelID(c, info) <= 0 {
+		// Nothing to reprice, but a previous attempt's channel price must not
+		// leak into this one.
+		info.ChannelModelPricing = 0
+		return nil
+	}
+	meta := info.PreConsumeTokenMeta
+	if meta == nil {
+		meta = &types.TokenCountMeta{}
+	}
+	before := info.PriceData
+	_, err := ModelPriceHelper(c, info, info.GetEstimatePromptTokens(), meta)
+	if err != nil {
+		return err
+	}
+	info.ChannelModelPricing = requestChannelID(c, info)
+	// Keep the initial reservation when the override does not raise it, so an
+	// existing billing session is not topped up needlessly.
+	if before.QuotaToPreConsume > info.PriceData.QuotaToPreConsume {
+		info.PriceData.QuotaToPreConsume = before.QuotaToPreConsume
+	}
+	return nil
+}
+
+// requestChannelID resolves the attempt's channel: the channel metadata once
+// the relay initializes it, and the distributor's context before that. Pricing
+// runs before each attempt's transport builds ChannelMeta.
+func requestChannelID(c *gin.Context, info *relaycommon.RelayInfo) int {
+	if channelID := info.GetChannelID(); channelID > 0 {
+		return channelID
+	}
+	if c == nil {
+		return 0
+	}
+	return common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+}
+
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, effective channel_model_setting.Effective, override channel_model_setting.ModelConfig, hasOverride bool, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
+	exprStr := effective.BillingExpr
+	if !hasOverride || override.BillingMode == "" {
+		configuredExpr, ok := billing_setting.GetBillingExpr(billingModelName)
+		if !ok {
+			return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
+		}
+		exprStr = configuredExpr
+	}
+	if strings.TrimSpace(exprStr) == "" {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
 	}
 	exprHash := billingexpr.ExprHashString(exprStr)

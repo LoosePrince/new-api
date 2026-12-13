@@ -50,6 +50,7 @@ import {
   isValidPricingCurrency,
   USD_PRICING_CURRENCY,
 } from './currency'
+import { ChannelModelOverridePanel } from './channel-model-override-panel'
 import { modelPricingDisplay, pricingFromDraft, pricingRow } from './pricing'
 
 export function ModelPricingPanel(props: {
@@ -199,6 +200,11 @@ export function ModelPricingPanel(props: {
                 ) : null}
                 {t('Current Billing')}
               </h3>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Used by every channel that does not override this model'
+                )}
+              </p>
               <div className='max-w-xs'>
                 <ModelPriceCell
                   model={effectivePricing}
@@ -256,6 +262,7 @@ export function ModelPricingPanel(props: {
           </>
         }
       />
+      <ChannelModelOverridePanel modelName={props.modelName} />
       <ConfirmDialog
         open={resetOpen}
         onOpenChange={setResetOpen}

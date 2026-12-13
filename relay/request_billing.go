@@ -41,6 +41,9 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		return types.NewError(err, types.ErrorCodeCountTokenFailed)
 	}
 	info.SetEstimatePromptTokens(tokens)
+	// Retain the metadata so a channel pricing override can reprice this
+	// estimate after channel selection without rebuilding the request.
+	info.PreConsumeTokenMeta = meta
 
 	priceData, err := helper.ModelPriceHelper(c, info, tokens, meta)
 	if err != nil {

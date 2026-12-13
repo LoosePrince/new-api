@@ -45,6 +45,24 @@ func GetAllQuotaDates(c *gin.Context) {
 	return
 }
 
+// GetChannelModelQuotaDates reports the per-channel breakdown of each model's
+// usage, which the dashboard shows beside the merged model totals. The model
+// query parameter narrows the result to one model.
+func GetChannelModelQuotaDates(c *gin.Context) {
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	rows, err := model.GetChannelModelUsageTotalsByModel(c.Query("model"), startTimestamp, endTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    rows,
+	})
+}
+
 func GetQuotaDatesByUser(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)

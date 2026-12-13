@@ -40,6 +40,8 @@ const defaultContentSettings: ContentSettings = {
   PublicChannelContributionEnabled: false,
   PublicChannelContributionEmail: '',
   PublicStatsEnabled: false,
+  PublicContextLimitEnabled: false,
+  PublicIPRateLimitEnabled: false,
   PublicChannelStatusEnabled: false,
   PublicChannelStatusHomeMode: 'coarse',
   PublicChannelStatusChannelMode: 'all',

@@ -276,6 +276,9 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 		userModelNames = append(userModelNames, modelName)
 	}
+	// A model whose channels are priced differently is published as separate
+	// "model@#channel" entries, exactly as the pricing catalogue lists it.
+	userModelNames = appendChannelModelAliases(userModelNames)
 
 	ownerByModel := map[string]string{}
 	if len(ownerGroups) > 0 {
@@ -328,6 +331,28 @@ func ListModels(c *gin.Context, modelType int) {
 			"object":  "list",
 		})
 	}
+}
+
+// appendChannelModelAliases adds the "model@#channel" entries of models whose
+// channels carry different effective configurations.
+func appendChannelModelAliases(modelNames []string) []string {
+	identities := model.ChannelModelIdentitiesFromCache()
+	if len(identities) == 0 {
+		return modelNames
+	}
+	result := make([]string, 0, len(modelNames))
+	for _, name := range modelNames {
+		result = append(result, name)
+		identity, ok := identities[name]
+		if !ok || len(identity.Aliases) == 0 {
+			continue
+		}
+		for alias := range identity.Aliases {
+			result = append(result, alias)
+		}
+	}
+	slices.Sort(result)
+	return slices.Compact(result)
 }
 
 func ChannelListModels(c *gin.Context) {

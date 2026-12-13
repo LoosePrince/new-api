@@ -50,6 +50,17 @@ export interface FlowQuotaDataItem {
   quota?: number
 }
 
+export interface ChannelModelUsage {
+  channel_id: number
+  channel_name?: string
+  model_name: string
+  requests: number
+  tokens: number
+  quota: number
+}
+
+export type ChannelModelUsageMetric = 'requests' | 'tokens' | 'quota'
+
 export type FlowMetric = 'quota' | 'tokens' | 'requests'
 
 export type FlowOverflowMode = 'aggregate' | 'hide'

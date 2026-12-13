@@ -31,6 +31,8 @@ const (
 	PublicStatsTokenAdjustmentOption       = "PublicStatsTokenAdjustment"
 	PublicStatsSuccessAdjustmentOption     = "PublicStatsSuccessAdjustment"
 	PublicStatsFailureAdjustmentOption     = "PublicStatsFailureAdjustment"
+	PublicContextLimitEnabledOption        = "PublicContextLimitEnabled"
+	PublicIPRateLimitEnabledOption         = "PublicIPRateLimitEnabled"
 )
 
 // The home page can show the compact site bar (coarse) or the full overview
@@ -76,6 +78,8 @@ type PublicHomeSettings struct {
 	TokenAdjustment            int64
 	SuccessAdjustment          int64
 	FailureAdjustment          int64
+	ContextLimitEnabled        bool
+	IPRateLimitEnabled         bool
 }
 
 // ChannelStatusHomeDetailed reports whether the home page renders the full
@@ -126,7 +130,8 @@ func IsPublicHomeOption(key string) bool {
 		PublicChatGroupOption, PublicChatRoutingModeOption, PublicChatModelOption, PublicApiGroupOption,
 		PublicChannelContributionEmailOption,
 		PublicStatsRequestAdjustmentOption, PublicStatsTokenAdjustmentOption,
-		PublicStatsSuccessAdjustmentOption, PublicStatsFailureAdjustmentOption:
+		PublicStatsSuccessAdjustmentOption, PublicStatsFailureAdjustmentOption,
+		PublicContextLimitEnabledOption, PublicIPRateLimitEnabledOption:
 		return true
 	default:
 		return false
@@ -137,7 +142,8 @@ func ValidatePublicHomeOption(key, value string) error {
 	switch key {
 	case PublicUsageOverviewEnabledOption, PublicChannelContributionEnabledOption,
 		PublicStatsEnabledOption, PublicChannelStatusEnabledOption,
-		PublicChannelStatusModelEnabledOption, PublicChatEnabledOption:
+		PublicChannelStatusModelEnabledOption, PublicChatEnabledOption,
+		PublicContextLimitEnabledOption, PublicIPRateLimitEnabledOption:
 		if _, err := strconv.ParseBool(value); err != nil {
 			return fmt.Errorf("%s must be a boolean", key)
 		}
@@ -264,6 +270,10 @@ func UpdatePublicHomeOption(key, value string) error {
 		publicHomeSettings.value.SuccessAdjustment, _ = strconv.ParseInt(value, 10, 64)
 	case PublicStatsFailureAdjustmentOption:
 		publicHomeSettings.value.FailureAdjustment, _ = strconv.ParseInt(value, 10, 64)
+	case PublicContextLimitEnabledOption:
+		publicHomeSettings.value.ContextLimitEnabled, _ = strconv.ParseBool(value)
+	case PublicIPRateLimitEnabledOption:
+		publicHomeSettings.value.IPRateLimitEnabled, _ = strconv.ParseBool(value)
 	}
 	return nil
 }

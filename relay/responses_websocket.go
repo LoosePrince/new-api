@@ -298,6 +298,21 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return apiErr
 		}
 	}
+	// A public channel-model alias ("gpt-4o@#12") pins the channel and runs the
+	// base model, as on the HTTP relay path. The request plugins above see the
+	// client's body unchanged.
+	if baseModel, aliasChannelID, ok := appmodel.ParseChannelModelAlias(modelName); ok {
+		service.GetChannelConstraints(c).AddPin(appdto.ChannelPin{
+			ChannelId: aliasChannelID,
+			Source:    appdto.PinSourceModelAlias,
+			Rank:      appdto.PinRankModelAlias,
+			RetryMode: appdto.PinRetrySingleAttempt,
+		})
+		modelName = baseModel
+		requestedModel = baseModel
+		create.Request.Model = baseModel
+		common.SetContextKey(c, appconstant.ContextKeyOriginalModel, modelName)
+	}
 	if apiErr = checkResponsesWSModelAccess(c, modelName); apiErr != nil {
 		return apiErr
 	}
@@ -359,9 +374,19 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				billingPrepared = true
 			} else {
 				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
+				if priceErr := helper.RepriceForSelectedChannel(c, info); priceErr != nil {
+					return types.NewErrorWithStatusCode(priceErr, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+				}
 				if apiErr = service.PrepareTieredBillingForSelectedGroup(c, info); apiErr != nil {
 					return apiErr
 				}
+			}
+			// The channel's own context limit applies once the channel is known.
+			if apiErr = service.CheckContextLimit(c, info); apiErr != nil {
+				return apiErr
+			}
+			if apiErr = service.ReserveChannelModelPricing(c, info); apiErr != nil {
+				return apiErr
 			}
 			info.RetryIndex = retry.GetRetry()
 			policy.BeginAttempt(channel, info.UsingGroup, info.GetAttemptModelName())

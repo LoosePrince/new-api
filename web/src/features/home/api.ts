@@ -22,6 +22,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import type {
   HomePageContentResponse,
   PublicChatStreamChunk,
+  PublicLimits,
   PublicRuntimeStatsResponse,
   PublicUsageTrend,
 } from './types'
@@ -51,6 +52,11 @@ export async function getPublicRuntimeStats(): Promise<PublicRuntimeStatsRespons
 
 export async function getPublicUsageTrend(): Promise<PublicUsageTrend> {
   const res = await api.get('/api/public/usage-trend')
+  return requireServerSuccess(res.data).data
+}
+
+export async function getPublicLimits(): Promise<PublicLimits> {
+  const res = await api.get('/api/public/limits', { disableDuplicate: true })
   return requireServerSuccess(res.data).data
 }
 

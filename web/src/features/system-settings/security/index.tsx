@@ -44,6 +44,11 @@ const defaultSecuritySettings: SecuritySettings = {
   'ip_blacklist_setting.enabled': false,
   'ip_blacklist_setting.ip_list': [],
   'token_setting.max_user_tokens': 1000,
+  'context_limit_setting.enabled': false,
+  'context_limit_setting.default_context_length': 0,
+  'context_limit_setting.model_context_lengths': '{}',
+  'ip_rate_limit_setting.rules': '[]',
+  GroupRatio: '',
 }
 
 export function SecuritySettings() {

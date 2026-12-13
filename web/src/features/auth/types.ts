@@ -191,6 +191,8 @@ export interface SystemStatus {
   public_usage_overview_enabled?: boolean
   public_channel_contribution_enabled?: boolean
   public_channel_contribution_email?: string
+  public_context_limit_enabled?: boolean
+  public_ip_rate_limit_enabled?: boolean
   [key: string]: unknown
 }
 

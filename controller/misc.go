@@ -17,6 +17,8 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/context_limit_setting"
+	"github.com/QuantumNous/new-api/setting/ip_rate_limit_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -164,6 +166,9 @@ func GetStatus(c *gin.Context) {
 		"record_ip_log_forced":        operation_setting.GetLogSetting().ForceRecordIP,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,
 		"quota_remind_threshold":      common.QuotaRemindThreshold,
+
+		"public_context_limit_enabled": publicHome.ContextLimitEnabled,
+		"public_ip_rate_limit_enabled": publicHome.IPRateLimitEnabled,
 	}
 
 	// 根据启用状态注入可选内容
@@ -254,6 +259,28 @@ func GetHomePageContent(c *gin.Context) {
 	homePageContent := common.OptionMap["HomePageContent"]
 	common.OptionMapRWMutex.RUnlock()
 	serveRevalidatedJSON(c, homePageContent)
+}
+
+// GetPublicLimits publishes the context window limits and per-IP rate limit
+// rules the home page is allowed to show. Each section follows its own switch;
+// rules are published only when marked public.
+func GetPublicLimits(c *gin.Context) {
+	settings := setting.GetPublicHomeSettings()
+	data := gin.H{
+		"context_limit": nil,
+		"ip_rate_limit": nil,
+	}
+	if limits := context_limit_setting.GetPublicLimits(); limits != nil && settings.ContextLimitEnabled {
+		data["context_limit"] = limits
+	}
+	if rules := ip_rate_limit_setting.GetPublicRules(settings.IPRateLimitEnabled); len(rules) > 0 {
+		data["ip_rate_limit"] = gin.H{"rules": rules}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    data,
+	})
 }
 
 func GetPublicRuntimeStats(c *gin.Context) {

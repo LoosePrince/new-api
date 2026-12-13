@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/ip_rate_limit_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-contrib/static"
 	"github.com/gin-gonic/gin"
@@ -355,4 +358,65 @@ func TestGlobalWebRateLimitCountsFrontendFilesInStaticBucket(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "1", webCount)
 	})
+}
+
+func TestIPRateLimitRulesRequireEveryMatchingRule(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, i18n.Init())
+	useRateLimitMiniRedis(t)
+	previous := config.GlobalConfig.ExportAllConfigs()
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		ip_rate_limit_setting.RulesOption: `[
+			{"id":1,"name":"burst","count":2,"window_seconds":30,"scope":"relay","enabled":true},
+			{"id":2,"name":"daily","count":3,"window_seconds":600,"scope":"relay","enabled":true}
+		]`,
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(previous))
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.GET("/relay", IPRateLimitRules(RateLimitScopeRelay), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	remoteAddr := "192.0.2.40:12345"
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/relay", remoteAddr).Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/relay", remoteAddr).Code)
+	limited := performRateLimitRequest(router, "/relay", remoteAddr)
+	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.NotEmpty(t, limited.Header().Get("Retry-After"))
+}
+
+func TestIPRateLimitRulesMatchGroupAndPath(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, i18n.Init())
+	useRateLimitMiniRedis(t)
+	previous := config.GlobalConfig.ExportAllConfigs()
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		ip_rate_limit_setting.RulesOption: `[
+			{"id":1,"name":"vip images","count":1,"window_seconds":60,"scope":"relay","groups":["vip"],"path_prefixes":["/v1/images"],"enabled":true}
+		]`,
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(previous))
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.GET("/v1/images/generations", func(c *gin.Context) {
+		c.Set("token_group", "vip")
+		c.Next()
+	}, IPRateLimitRules(RateLimitScopeRelay), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/v1/chat/completions", func(c *gin.Context) {
+		c.Set("token_group", "default")
+		c.Next()
+	}, IPRateLimitRules(RateLimitScopeRelay), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	remoteAddr := "192.0.2.50:12345"
+	// Only the vip image request counts against the rule.
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/v1/chat/completions", remoteAddr).Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/v1/images/generations", remoteAddr).Code)
+	assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/v1/images/generations", remoteAddr).Code)
 }

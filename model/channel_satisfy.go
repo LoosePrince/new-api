@@ -2,10 +2,36 @@ package model
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
+
+// ChannelServesModel reports whether the channel is configured with the model,
+// whether or not it is currently enabled or belongs to the request's group.
+// A model alias uses it to reject a channel that does not serve the named
+// model at all.
+func ChannelServesModel(channel *Channel, modelName string) bool {
+	if channel == nil || modelName == "" {
+		return false
+	}
+	for _, name := range channel.GetModels() {
+		if strings.TrimSpace(name) == modelName {
+			return true
+		}
+	}
+	normalized := ratio_setting.RoutingMatchModelName(modelName)
+	if normalized == "" || normalized == modelName {
+		return false
+	}
+	for _, name := range channel.GetModels() {
+		if strings.TrimSpace(name) == normalized {
+			return true
+		}
+	}
+	return false
+}
 
 func IsChannelEnabledForGroupModel(group string, modelName string, channelID int) bool {
 	if group == "" || modelName == "" || channelID <= 0 {

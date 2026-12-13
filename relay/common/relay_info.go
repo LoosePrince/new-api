@@ -108,6 +108,13 @@ type RelayInfo struct {
 	// separate from OriginModelName and UpstreamModelName so virtual pricing
 	// aliases never participate in channel selection or upstream routing.
 	BillingModelName string
+	// ChannelModelPricing is the id of the channel whose model override priced
+	// the current estimate; 0 means the global model price applied. The relay
+	// reprices after channel selection and before each upstream attempt.
+	ChannelModelPricing int
+	// PreConsumeTokenMeta keeps the token metadata used for the initial
+	// estimate so a channel override can be priced without rebuilding it.
+	PreConsumeTokenMeta *types.TokenCountMeta
 
 	RequestURLPath     string
 	RequestHeaders     map[string]string

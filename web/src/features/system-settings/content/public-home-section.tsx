@@ -63,6 +63,8 @@ const publicHomeSchema = z.object({
     .trim()
     .pipe(z.union([z.literal(''), z.email().max(254)])),
   PublicStatsEnabled: z.boolean(),
+  PublicContextLimitEnabled: z.boolean(),
+  PublicIPRateLimitEnabled: z.boolean(),
   PublicChannelStatusEnabled: z.boolean(),
   PublicChannelStatusHomeMode: z.enum([
     'coarse',
@@ -335,6 +337,52 @@ export function PublicHomeSection(props: PublicHomeSectionProps) {
                   <FormDescription>
                     {t(
                       'Expose request, token, and final success metrics on the home page.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='PublicContextLimitEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>
+                    {t('Publish supported context lengths')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Show the global and per-model context length limits under the public request limits.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='PublicIPRateLimitEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Publish per-IP rate limits')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Show the rules marked public in the IP rate limit settings under the public request limits.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

@@ -236,6 +236,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
 		return
 	}
+	if newAPIError = service.CheckContextLimit(c, relayInfo); newAPIError != nil {
+		return
+	}
 	defer func() {
 		newAPIError = relay.RefundFailedRequestBilling(c, relayInfo, newAPIError)
 	}()
@@ -266,7 +269,24 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		service.AppendUsedChannel(c, channel.Id)
+		// The selected channel may price the model differently from the global
+		// configuration. Reprice before the group refresh so both the current
+		// group and the current channel shape this attempt's reservation.
+		if priceErr := helper.RepriceForSelectedChannel(c, relayInfo); priceErr != nil {
+			newAPIError = types.NewErrorWithStatusCode(priceErr, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			break
+		}
+		// The channel's own context limit applies once the channel is known,
+		// including on a retry that landed on a channel with a smaller window.
+		if limitErr := service.CheckContextLimit(c, relayInfo); limitErr != nil {
+			newAPIError = limitErr
+			break
+		}
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
+			newAPIError = billingErr
+			break
+		}
+		if billingErr := service.ReserveChannelModelPricing(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
 			break
 		}

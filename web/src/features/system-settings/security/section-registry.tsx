@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ContextLimitSection } from '../request-limits/context-limit-section'
 import { IPBlacklistSection } from '../request-limits/ip-blacklist-section'
+import { IPRateLimitSection } from '../request-limits/ip-rate-limit-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
@@ -42,6 +44,32 @@ const SECURITY_SECTIONS = [
     ),
   },
 
+  {
+    id: 'context-limit',
+    titleKey: 'Context Length Limits',
+    build: (settings: SecuritySettings) => (
+      <ContextLimitSection
+        defaultValues={{
+          enabled: settings['context_limit_setting.enabled'],
+          defaultContextLength:
+            settings['context_limit_setting.default_context_length'],
+          modelLimits: settings['context_limit_setting.model_context_lengths'],
+        }}
+      />
+    ),
+  },
+  {
+    id: 'ip-rate-limit',
+    titleKey: 'IP Rate Limits',
+    build: (settings: SecuritySettings) => (
+      <IPRateLimitSection
+        defaultValues={{ rules: settings['ip_rate_limit_setting.rules'] }}
+        groupOptions={Object.keys(
+          JSON.parse(settings.GroupRatio || '{}') as Record<string, unknown>
+        ).sort()}
+      />
+    ),
+  },
   {
     id: 'ssrf',
     titleKey: 'SSRF Protection',

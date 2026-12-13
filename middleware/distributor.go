@@ -52,6 +52,22 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
+		// A public channel-model alias ("gpt-4o@#12") selects the channel and
+		// routes the base model. Resolve it before any name-based check so group
+		// policies and token model limits see the model the client named.
+		if baseModel, aliasChannelID, ok := model.ParseChannelModelAlias(modelRequest.Model); ok {
+			service.GetChannelConstraints(c).AddPin(taskdto.ChannelPin{
+				ChannelId: aliasChannelID,
+				Source:    taskdto.PinSourceModelAlias,
+				Rank:      taskdto.PinRankModelAlias,
+				RetryMode: taskdto.PinRetrySingleAttempt,
+			})
+			modelRequest.Model = baseModel
+			if err := applyResolvedModelToRequest(c, baseModel); err != nil {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		if publicModel := c.GetString("public_chat_model"); publicModel != "" {
 			if modelRequest.Model != publicModel {
 				if err := applyResolvedModelToRequest(c, publicModel); err != nil {

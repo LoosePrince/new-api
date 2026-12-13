@@ -103,6 +103,12 @@ const LazyConsumptionDistributionChart = lazy(() =>
   }))
 )
 
+const LazyChannelModelUsage = lazy(() =>
+  import('./components/models/channel-model-usage').then((m) => ({
+    default: m.ChannelModelUsage,
+  }))
+)
+
 const LazyPerformanceOverview = lazy(() =>
   import('./components/models/performance-overview').then((m) => ({
     default: m.PerformanceOverview,
@@ -400,6 +406,13 @@ export function Dashboard() {
                   />
                 </Suspense>
               </FadeIn>
+              {isAdmin && (
+                <FadeIn delay={0.2}>
+                  <Suspense fallback={<ModelChartsFallback />}>
+                    <LazyChannelModelUsage filters={modelFilters} />
+                  </Suspense>
+                </FadeIn>
+              )}
               <FadeIn delay={0.2}>
                 <Suspense fallback={<ModelChartsFallback />}>
                   <LazyTokenUsageCharts

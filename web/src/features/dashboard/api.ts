@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  ChannelModelUsage,
   FlowQuotaDataItem,
   QuotaDataItem,
   UptimeGroupResult,
@@ -81,6 +82,19 @@ export async function getFlowQuotaDates(
     data?: FlowQuotaDataItem[]
     message?: string
   }>(endpoint, { params })
+  return res.data
+}
+
+// Get the per-channel usage of each model so identical configurations stay
+// separate in the admin statistics.
+export async function getChannelModelUsage(params: {
+  start_timestamp: number
+  end_timestamp: number
+}) {
+  const res = await api.get<{ success: boolean; data?: ChannelModelUsage[] }>(
+    '/api/data/channel-models',
+    { params }
+  )
   return res.data
 }
 

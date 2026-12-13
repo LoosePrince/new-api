@@ -66,6 +66,8 @@ const CONTENT_SECTIONS = [
           PublicChannelContributionEmail:
             settings.PublicChannelContributionEmail,
           PublicStatsEnabled: settings.PublicStatsEnabled,
+          PublicContextLimitEnabled: settings.PublicContextLimitEnabled,
+          PublicIPRateLimitEnabled: settings.PublicIPRateLimitEnabled,
           PublicChannelStatusEnabled: settings.PublicChannelStatusEnabled,
           PublicChannelStatusHomeMode: settings.PublicChannelStatusHomeMode,
           PublicChannelStatusChannelMode:

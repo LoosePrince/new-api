@@ -68,3 +68,25 @@ export interface PublicChatStreamChunk {
   content?: string
   model?: string
 }
+
+/** Published context window limits, as the home page shows them. */
+export type PublicContextLimit = {
+  enabled: boolean
+  default_context_length?: number
+  model_context_lengths?: Record<string, number>
+}
+
+/** One published per-IP request cap. */
+export type PublicIPRateLimitRule = {
+  id: number
+  name: string
+  count: number
+  window_seconds: number
+  groups?: string[]
+  scope: 'relay' | 'api' | 'web'
+}
+
+export type PublicLimits = {
+  context_limit: PublicContextLimit | null
+  ip_rate_limit: { rules: PublicIPRateLimitRule[] } | null
+}

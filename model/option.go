@@ -10,7 +10,10 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/channel_model_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/context_limit_setting"
+	"github.com/QuantumNous/new-api/setting/ip_rate_limit_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -265,6 +268,15 @@ func SyncOptions(frequency int) {
 func validateOptionValue(key string, value string) error {
 	if setting.IsPublicHomeOption(key) {
 		return setting.ValidatePublicHomeOption(key, value)
+	}
+	if channel_model_setting.IsOption(key) {
+		return channel_model_setting.ValidateOption(key, value)
+	}
+	if context_limit_setting.IsOption(key) {
+		return context_limit_setting.ValidateOption(key, value)
+	}
+	if ip_rate_limit_setting.IsOption(key) {
+		return ip_rate_limit_setting.ValidateOption(key, value)
 	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
@@ -788,6 +800,10 @@ func handleConfigUpdate(key, value string) bool {
 	if configName == "performance_setting" {
 		performance_setting.UpdateAndSync()
 	} else if configName == "billing_setting" {
+		InvalidatePricingCache()
+		ratio_setting.InvalidateExposedDataCache()
+	} else if configName == channel_model_setting.ConfigsName {
+		// Channel-model overrides change prices and public identities.
 		InvalidatePricingCache()
 		ratio_setting.InvalidateExposedDataCache()
 	}

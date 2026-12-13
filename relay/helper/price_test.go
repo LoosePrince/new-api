@@ -844,3 +844,73 @@ func (s *priceTestReservation) GetPreConsumedQuota() int { return s.held }
 func (s *priceTestReservation) Reserve(quota int) error  { s.held = max(s.held, quota); return nil }
 
 func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+
+func TestModelPriceHelperUsesChannelModelOverride(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	savedConfig := config.GlobalConfig.ExportAllConfigs()
+	savedRatios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(savedConfig))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatios))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"channel-priced-model":1}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"channel_model_setting.configs": `{"7::channel-priced-model":{"model_ratio":3,"completion_ratio":4}}`,
+	}))
+
+	newContext := func() (*gin.Context, *relaycommon.RelayInfo) {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		return ctx, &relaycommon.RelayInfo{
+			OriginModelName: "channel-priced-model",
+			UserGroup:       "default",
+			UsingGroup:      "default",
+		}
+	}
+
+	ctx, info := newContext()
+	global, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.Equal(t, float64(1), global.ModelRatio)
+
+	ctx, info = newContext()
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, 7)
+	override, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.Equal(t, float64(3), override.ModelRatio)
+	assert.Equal(t, float64(4), override.CompletionRatio)
+	assert.Equal(t, 3*global.QuotaToPreConsume, override.QuotaToPreConsume)
+}
+
+func TestRepriceForSelectedChannelKeepsHigherInitialReservation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	savedConfig := config.GlobalConfig.ExportAllConfigs()
+	savedRatios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(savedConfig))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatios))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"reprice-model":4}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"channel_model_setting.configs": `{"9::reprice-model":{"model_ratio":1}}`,
+	}))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "reprice-model",
+		UserGroup:       "default",
+		UsingGroup:      "default",
+	}
+	// The global estimate reserved more than the cheaper channel will charge.
+	info.PriceData.QuotaToPreConsume = 100000
+	initial := info.PriceData.QuotaToPreConsume
+
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, 9)
+	info.PreConsumeTokenMeta = &types.TokenCountMeta{}
+	info.SetEstimatePromptTokens(1000)
+	require.NoError(t, RepriceForSelectedChannel(ctx, info))
+	assert.Equal(t, float64(1), info.PriceData.ModelRatio)
+	assert.Equal(t, 9, info.ChannelModelPricing)
+	assert.Equal(t, initial, info.PriceData.QuotaToPreConsume, "a cheaper channel keeps the original reservation")
+}

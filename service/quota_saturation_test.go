@@ -3,16 +3,20 @@ package service
 import (
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/config"
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,4 +141,44 @@ func TestPreConsumeBillingRejectsNegativeQuotaBeforeDeduction(t *testing.T) {
 	require.Equal(t, types.ErrorCodeModelPriceError, apiErr.GetErrorCode())
 	require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	require.Nil(t, info.Billing)
+}
+
+func TestCheckContextLimitRejectsOversizedRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, i18n.Init())
+	previous := config.GlobalConfig.ExportAllConfigs()
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"context_limit_setting.enabled":                "true",
+		"context_limit_setting.default_context_length": "8000",
+		"context_limit_setting.model_context_lengths":  `{"big-model":200000}`,
+		"channel_model_setting.configs":                `{"3::big-model":{"context_length":50000}}`,
+	}))
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(previous)) })
+
+	newCase := func(modelName string, prompt int, maxOutput int, channelID int) *types.NewAPIError {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		info := &relaycommon.RelayInfo{
+			OriginModelName:     modelName,
+			PreConsumeTokenMeta: &types.TokenCountMeta{MaxTokens: maxOutput},
+		}
+		info.SetEstimatePromptTokens(prompt)
+		if channelID > 0 {
+			info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: channelID}
+		}
+		return CheckContextLimit(ctx, info)
+	}
+
+	assert.Nil(t, newCase("small-model", 1000, 1000, 0))
+	apiErr := newCase("small-model", 7000, 2000, 0)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCode("context_length_exceeded"), apiErr.GetErrorCode())
+
+	// A per-model limit wins over the default, and the channel override over
+	// the model limit.
+	assert.Nil(t, newCase("big-model", 100000, 1000, 0))
+	apiErr = newCase("big-model", 100000, 1000, 3)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, types.ErrorCode("context_length_exceeded"), apiErr.GetErrorCode())
 }

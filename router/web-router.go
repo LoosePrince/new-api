@@ -33,6 +33,7 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 			}
 		},
 		middleware.AccessTokenAudit(),
+		middleware.IPRateLimitRules(middleware.RateLimitScopeWeb),
 		middleware.GlobalWebRateLimit(frontendFS),
 		middleware.Cache(),
 		middleware.ServeFrontendFiles(frontendFS),
